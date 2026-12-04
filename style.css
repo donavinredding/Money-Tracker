@@ -1057,3 +1057,48 @@ select option {
     flex-direction: row !important;
   }
 }
+/* Responsive navigation and visible import destinations. */
+.top-actions { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.mobile-view-picker { display: none; }
+.screen-reader-only {
+  position: absolute; width: 1px; height: 1px; padding: 0;
+  margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.networth-trend-header {
+  display: flex; justify-content: space-between; align-items: center;
+  flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem;
+}
+.csv-browse {
+  width: 100%; border: 2px dashed var(--border-glow); background: var(--bg-base);
+  color: var(--text-main); padding: 1.3rem .75rem; text-align: center;
+  border-radius: var(--radius-md); cursor: pointer;
+}
+.csv-browse small { display: block; color: var(--text-muted); margin-top: .25rem; }
+.csv-preview-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(6.2rem, 28%);
+  gap: .5rem; align-items: center; margin: .5rem 0;
+}
+.csv-preview-row span { overflow-wrap: anywhere; }
+.csv-preview-row select { min-width: 0; }
+
+@media (max-width: 600px) {
+  .top-bar {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: .6rem .75rem; gap: .5rem;
+  }
+  .brand { font-size: .76rem; letter-spacing: .03em; gap: .3rem; }
+  .brand-icon { width: 17px; height: 17px; flex: 0 0 17px; }
+  .top-actions { grid-column: 1 / -1; gap: .35rem; }
+  .top-actions .btn { flex: 1 0 auto; padding-inline: .4rem; min-height: 40px; }
+  .top-actions #notificationBellBtn { flex: 0 0 auto; }
+  .mobile-view-picker { display: block; min-width: 0; }
+  .mobile-view-picker select { min-height: 40px; padding: .35rem; font-size: .85rem; }
+  .nav-tabs { display: none; }
+  .modal { width: calc(100% - 1.25rem); max-height: min(85vh, 85dvh); padding: 1rem; }
+  #checkingTable td:nth-child(3) > div { overflow-wrap: anywhere; }
+}
+
+@media (max-width: 390px) {
+  .storage-warning-banner { padding-inline: .4rem; gap: .35rem; }
+  .storage-warning-banner button { padding-inline: .35rem; }
+}

@@ -1,0 +1,21 @@
+MONEY TRACKER — RESPONSIVE TEST COPY
+Source baseline: donavinredding/Money-Tracker commit 51cdcc2.
+
+1. Extract this ZIP, then open index.html in a browser. Keep app.js,
+   style.css and csvmoneytracker.webp next to index.html.
+   If your browser blocks local files, serve the extracted folder locally
+   (for example, run "python -m http.server 8078" in it and open
+   http://localhost:8078). Use a fresh browser profile for tests.
+2. On a phone-width screen, use the view dropdown in the header.
+   On wider screens, use the existing navigation tabs.
+3. Click Import CSV and choose money-tracker-sample-savings.csv. It has only
+   fictional transactions. Confirm Savings, then import. Re-import it into
+   Savings to see the duplicates reported. Choose a different account only
+   if you intend to import a separate set of records there.
+4. Visit Net Worth at a narrow width and verify that the range controls wrap.
+
+No banking credentials or private transactions included. No account, backend,
+or Supabase integration was added. Existing browser data is not copied to this
+test package. Google Fonts is optional, and the site has local font fallbacks.
+The original repository and live website were not changed. Test with the sample
+before considering replacing any live files; keep a backup of your profile.

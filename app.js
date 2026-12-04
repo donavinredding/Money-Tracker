@@ -1306,7 +1306,14 @@ class MoneyTrackerApp {
     if (this._eventsBound) return;
     this._eventsBound = true;
 
-    document.getElementById('tabStrip').addEventListener('click', (e) => {
+    const tabStrip = document.getElementById('tabStrip');
+    const viewSelect = document.getElementById('mobileViewSelect');
+    for (const tab of tabStrip.querySelectorAll('.tab-btn')) {
+      viewSelect.add(new Option(tab.textContent.trim(), tab.dataset.tab, false, tab.dataset.tab === this.currentTab));
+    }
+    viewSelect.addEventListener('change', () => this.switchTab(viewSelect.value));
+
+    tabStrip.addEventListener('click', (e) => {
       const btn = e.target.closest('.tab-btn');
       if (btn) this.switchTab(btn.dataset.tab);
     });
@@ -1402,6 +1409,7 @@ class MoneyTrackerApp {
 
   switchTab(tabId) {
     this.currentTab = tabId;
+    document.getElementById('mobileViewSelect').value = tabId;
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     document.querySelector(`.tab-btn[data-tab="${tabId}"]`)?.classList.add('active');
     this.renderTabContent(tabId);
@@ -1823,7 +1831,7 @@ class MoneyTrackerApp {
       
       <!-- TREND CHART -->
       <div class="card" style="margin-bottom:1.5rem;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+        <div class="networth-trend-header">
           <h3 style="font-size:1rem; font-weight:600;">Total Household Position Trend</h3>
           <div style="display:flex; gap:0.5rem; align-items:center;">
             <button class="btn btn-sm" data-action="renderCharts" title="Refresh charts">🔄</button>
@@ -1838,7 +1846,7 @@ class MoneyTrackerApp {
       </div>
 
       <!-- NEW BOTTOM GRID -->
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:1.5rem; align-items: start;">
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap:1.5rem; align-items: start;">
         
         <!-- COMPOSITION CARD -->
         <div class="card">
@@ -1859,7 +1867,7 @@ class MoneyTrackerApp {
     return `
       <section class="view-container active">
         <div class="stat-header" id="debtStats"></div>
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:1.5rem;">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap:1.5rem;">
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
               <h3 style="font-size:1rem; font-weight:600;">Your Debts</h3>
@@ -5246,18 +5254,18 @@ class MoneyTrackerApp {
             <h2 style="font-size:1.2rem; font-weight:700;">Import Bank CSV</h2>
             <button class="btn btn-sm" data-action="closeModal">Close</button>
           </div>
-          <div style="border:2px dashed var(--border-glow); padding:2rem; text-align:center; border-radius:var(--radius-md); cursor:pointer;" data-action="triggerCsvUpload">
-            <p>Click to browse CSV files</p>
-            <p style="font-size:0.75rem; color:var(--text-dim); margin-top:0.5rem;">Standard and SOFI formats supported.</p>
-          </div>
+          <button type="button" class="csv-browse" data-action="triggerCsvUpload">
+            <span>Choose CSV files</span>
+            <small>Standard and SoFi formats supported.</small>
+          </button>
           <input type="file" id="csvInput" multiple accept=".csv" style="display:none">
           <div style="margin-top:1rem; background:var(--bg-base); padding:0.75rem; border-radius:var(--radius-sm); font-size:0.8rem; color:var(--text-muted);">
-            <strong>🤖 Smart Import:</strong> The app will automatically route files to Checking or Savings based on the filename (e.g., <em>"checking.csv"</em> or <em>"savings.csv"</em>).
+            The filename suggests Checking or Savings. Confirm or change the account below before importing.
           </div>
           <div id="importPreview" style="margin-top:1rem;"></div>
           <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1.5rem;">
             <button class="btn" data-action="closeModal">Cancel</button>
-            <button class="btn btn-primary" id="commitImportBtn" data-action="commitImport" disabled>Commit</button>
+            <button class="btn btn-primary" id="commitImportBtn" data-action="commitImport" disabled>Import</button>
           </div>
         </div>
       </div>`);
@@ -5270,124 +5278,150 @@ class MoneyTrackerApp {
 
   handleCSVSelect(evt) {
     const files = Array.from(evt.target.files);
-    if (files.length) {
-      this.stagedFiles = files;
-      const prev = document.getElementById('importPreview');
-      if (prev) prev.innerText = `${files.length} file(s) ready`;
-      const btn = document.getElementById('commitImportBtn');
-      if (btn) btn.disabled = false;
+    this.stagedFiles = files.map(file => ({
+      file,
+      target: file.name.toLowerCase().includes('saving') ? 'SAVINGS' : 'CHECKING'
+    }));
+    const preview = document.getElementById('importPreview');
+    const commitBtn = document.getElementById('commitImportBtn');
+    preview.replaceChildren();
+    for (const entry of this.stagedFiles) {
+      const row = document.createElement('label');
+      row.className = 'csv-preview-row';
+      const name = document.createElement('span');
+      name.textContent = entry.file.name;
+      const account = document.createElement('select');
+      account.setAttribute('aria-label', 'Account for ' + entry.file.name);
+      account.add(new Option('Checking', 'CHECKING'));
+      account.add(new Option('Savings', 'SAVINGS'));
+      account.value = entry.target;
+      account.addEventListener('change', () => { entry.target = account.value; });
+      row.append(name, account);
+      preview.append(row);
     }
+    commitBtn.disabled = !files.length;
   }
 
-  commitImport() {
-    if (!this.stagedFiles.length) return;
-    let count = 0, pending = this.stagedFiles.length;
+  async commitImport() {
+    const commitBtn = document.getElementById('commitImportBtn');
+    if (!commitBtn || commitBtn.disabled || !this.stagedFiles.length) return;
+    commitBtn.disabled = true;
+    commitBtn.textContent = 'Importing…';
+    document.querySelectorAll('#importPreview select, [data-action="triggerCsvUpload"]').forEach(el => { el.disabled = true; });
+    const entries = this.stagedFiles.map(entry => ({ ...entry }));
+    const importState = this.state;
+    const reads = await Promise.all(entries.map(async ({ file, target }) => {
+      try { return { target, content: await file.text() }; }
+      catch { return null; }
+    }));
+    // The user can close or replace the dialog while the files are being read.
+    if (!commitBtn.closest('.modal-overlay.active') || this.state !== importState) return;
+    let count = 0, duplicates = 0, invalid = 0, checkingCount = 0;
+    const errors = reads.filter(result => !result).length;
 
-    this.stagedFiles.forEach(file => {
-      const fileName = file.name.toLowerCase();
-      let target = 'CHECKING';
-      if (fileName.includes('saving')) target = 'SAVINGS';
+    reads.filter(Boolean).forEach(({ target, content }) => {
+      const lines = content.split('\n');
 
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const lines = e.target.result.split('\n');
+      lines.forEach((line, idx) => {
+        if (idx === 0 || !line.trim()) return;
 
-        lines.forEach((line, idx) => {
-          if (idx === 0 || !line.trim()) return;
+        // Bulletproof CSV parser that ignores commas inside quotes
+        const csvRegex = /,(?=(?:(?:[^"]*"){2})*[^"]*$)/;
+        const parts = line.split(csvRegex).map(s => s.trim().replace(/^"|"$/g, ''));
 
-          // Bulletproof CSV parser that ignores commas inside quotes
-          const csvRegex = /,(?=(?:(?:[^"]*"){2})*[^"]*$)/;
-          const parts = line.split(csvRegex).map(s => s.trim().replace(/^"|"$/g, ''));
+        if (parts.length >= 3) {
+          const date = this.normalizeDateToISO(parts[0]);
+          let desc = parts[1].replace(/"/g, '').trim();
+          let amt = NaN;
+          let bal = 0;
 
-          if (parts.length >= 3) {
-            const date = this.normalizeDateToISO(parts[0]);
-            let desc = parts[1].replace(/"/g, '').trim();
-            let amt = NaN;
-            let bal = 0;
+          let testAmt = parseFloat(parts[2].replace(/"/g, '').trim());
 
-            let testAmt = parseFloat(parts[2].replace(/"/g, '').trim());
-
-            if (!isNaN(testAmt)) {
-              amt = testAmt;
-              if (parts.length >= 4) bal = parseFloat(parts[3].replace(/"/g, '').trim()) || 0;
-            }
-            else if (parts.length >= 4) {
-              amt = parseFloat(parts[3].replace(/"/g, '').trim());
-              if (parts.length >= 5) bal = parseFloat(parts[4].replace(/"/g, '').trim()) || 0;
-            }
-
-            if (!isNaN(amt) && date) {
-              const exists = this.state.transactions.some(t =>
-                t.account === target &&
-                t.date === date &&
-                Math.abs(t.amount - amt) < 0.01 &&
-                t.description === desc &&
-                !t.deletedAt
-              );
-              if (exists) return;
-
-              if (desc.toUpperCase().startsWith('SPOTIFY')) desc = 'Spotify';
-              // SMART PENDING MATCH
-              // Look for a pending item with the same account, amount, and a date within 3 days
-              const pIdx = this.state.pendingItems.findIndex(p => {
-                if (p.account !== target) return false;
-                if (Math.abs(p.amount - amt) >= 0.01) return false; // Amount must match exactly
-                const pDate = new Date(p.date + 'T00:00:00');
-                const tDate = new Date(date + 'T00:00:00');
-                const diffDays = Math.abs(pDate - tDate) / (1000 * 60 * 60 * 24);
-                return diffDays <= 3; // Allow a 3-day window for weekends/holidays
-              });
-
-              if (pIdx !== -1) {
-                // We found a match! Remove it from pending so we don't double count
-                this.state.pendingItems.splice(pIdx, 1);
-              }
-
-              // Priority-aware rule lookup (respects doesNotContain + first-match-wins)
-              let cat = 'Miscellaneous', flow = 'Flexible Spending', nick = null;
-              const rule = this._findMatchingRule(desc, null);
-              if (rule) {
-                if (rule.nickname) nick = rule.nickname;
-                if (rule.category) cat = rule.category;
-              }
-
-              // Built-in fallback only if no custom category was assigned
-              if (cat === 'Miscellaneous') {
-                const fallback = CATEGORY_RULES.find(r => desc.toUpperCase().includes(r.contains));
-                if (fallback) cat = fallback.category;
-              }
-              flow = CATEGORY_FLOW_MAP[cat] || flow;
-
-              this.state.transactions.push({
-                id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
-                account: target, date, description: desc,
-                nickname: nick,
-                category: cat, flow, amount: amt, balance: bal, status: 'POSTED'
-              });
-              count++;
-            }
+          if (!isNaN(testAmt)) {
+            amt = testAmt;
+            if (parts.length >= 4) bal = parseFloat(parts[3].replace(/"/g, '').trim()) || 0;
           }
-        });
-
-        pending--;
-        if (pending === 0) {
-          this.recalculateBalances();
-          this.applyCustomRules();
-          this.state.lastImportDate = new Date().toISOString();
-          this.saveState();
-          this.closeModal();
-          this.showToast(`Imported ${count} new transactions`);
-          this.renderTabContent(this.currentTab);
-
-          // Trigger the Bank Sync check if Checking was imported
-          const isCheckingImport = this.stagedFiles.some(f => f.name.toLowerCase().includes('check') || !f.name.toLowerCase().includes('saving'));
-          if (count > 0 && isCheckingImport) {
-            setTimeout(() => this.openReconcileModal(), 500);
+          else if (parts.length >= 4) {
+            amt = parseFloat(parts[3].replace(/"/g, '').trim());
+            if (parts.length >= 5) bal = parseFloat(parts[4].replace(/"/g, '').trim()) || 0;
           }
-        }
-      };
-      reader.readAsText(file);
+
+          if (!isNaN(amt) && date) {
+            const sourceDescription = desc;
+            if (desc.toUpperCase().startsWith('SPOTIFY')) desc = 'Spotify';
+            const exists = this.state.transactions.some(t =>
+              t.account === target &&
+              t.date === date &&
+              Math.abs(t.amount - amt) < 0.01 &&
+              (t.importDescription != null ? t.importDescription === sourceDescription : t.description === desc || t.description === sourceDescription) &&
+              !t.deletedAt
+            );
+            if (exists) { duplicates++; return; }
+
+            // SMART PENDING MATCH
+            // Look for a pending item with the same account, amount, and a date within 3 days
+            const pIdx = this.state.pendingItems.findIndex(p => {
+              if (p.account !== target) return false;
+              if (Math.abs(p.amount - amt) >= 0.01) return false; // Amount must match exactly
+              const pDate = new Date(p.date + 'T00:00:00');
+              const tDate = new Date(date + 'T00:00:00');
+              const diffDays = Math.abs(pDate - tDate) / (1000 * 60 * 60 * 24);
+              return diffDays <= 3; // Allow a 3-day window for weekends/holidays
+            });
+
+            if (pIdx !== -1) {
+              // We found a match! Remove it from pending so we don't double count
+              this.state.pendingItems.splice(pIdx, 1);
+            }
+
+            // Priority-aware rule lookup (respects doesNotContain + first-match-wins)
+            let cat = 'Miscellaneous', flow = 'Flexible Spending', nick = null;
+            const rule = this._findMatchingRule(desc, null);
+            if (rule) {
+              if (rule.nickname) nick = rule.nickname;
+              if (rule.category) cat = rule.category;
+            }
+
+            // Built-in fallback only if no custom category was assigned
+            if (cat === 'Miscellaneous') {
+              const fallback = CATEGORY_RULES.find(r => desc.toUpperCase().includes(r.contains));
+              if (fallback) cat = fallback.category;
+            }
+            flow = CATEGORY_FLOW_MAP[cat] || flow;
+
+            this.state.transactions.push({
+              id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+              account: target, date, description: desc,
+              ...(sourceDescription !== desc ? { importDescription: sourceDescription } : {}),
+              nickname: nick,
+              category: cat, flow, amount: amt, balance: bal, status: 'POSTED'
+            });
+            count++;
+            if (target === 'CHECKING') checkingCount++;
+          } else { invalid++; }
+        } else { invalid++; }
+      });
     });
+
+    if (document.getElementById('commitImportBtn') === commitBtn) this.closeModal();
+    let saved = true;
+    if (count) {
+      this.recalculateBalances();
+      this.applyCustomRules();
+      this.state.lastImportDate = new Date().toISOString();
+      saved = this._flushState();
+      this.renderTabContent(this.currentTab);
+    }
+    const skipped = duplicates ? ` · ${duplicates} already imported` : '';
+    const invalidRows = invalid ? ` · ${invalid} unreadable row(s) skipped` : '';
+    const failed = errors ? ` · ${errors} file(s) could not be read` : '';
+    const pendingSave = saved ? '' : ' · not saved to this browser';
+    this.showToast(`Imported ${count} new transactions${skipped}${invalidRows}${failed}${pendingSave}`);
+    if (saved && checkingCount) {
+      setTimeout(() => {
+        if (this.state === importState && !document.querySelector('#modalContainer .modal-overlay.active')) this.openReconcileModal();
+      }, 500);
+    }
   }
 
   openAddPendingModal() {
