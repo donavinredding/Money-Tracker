@@ -5261,7 +5261,13 @@ class MoneyTrackerApp {
         const files=[];
         for(const {file,account} of staged){
           if(file.size>10_000_000)throw new Error(file.name+': choose a CSV under 10 MB.');
-          try {files.push({account,fileName:file.name,...readMoneyCsv(await file.text(),this.normalizeDateToISO.bind(this))});}
+          try {
+            const bytes=await file.arrayBuffer();
+            const digest=globalThis.crypto?.subtle
+              ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('')
+              : null;
+            files.push({account,fileName:file.name,digest,...readMoneyCsv(new TextDecoder().decode(bytes),this.normalizeDateToISO.bind(this))});
+          }
           catch(error){throw new Error(file.name+': '+error.message);}
         }
         if(!unchanged())return;
@@ -5289,7 +5295,8 @@ class MoneyTrackerApp {
         list.push({id:'tx_'+batch+'_'+String(count).padStart(6,'0')+'_'+Math.random().toString(36).slice(2,7),
           account:t.account,date:t.date,description:t.description,nickname:rule?.nickname||null,
           category,flow:CATEGORY_FLOW_MAP[category]||'Flexible Spending',amount:t.amount,balance:t.bank??0,
-          balanceSource:t.bank===null?'calculated':'bank',status:'POSTED',...(t.bankImportId?{bankImportId:t.bankImportId}:{})});
+          balanceSource:t.bank===null?'calculated':'bank',status:'POSTED',...(t.bankImportId?{bankImportId:t.bankImportId}:{}),
+          ...(t.csvSourceDigest?{csvSourceDigest:t.csvSourceDigest,csvSourceRow:t.csvSourceRow}:{})});
         if(t.account==='CHECKING')checking=true;
         count++;
       }

@@ -142,14 +142,17 @@ function readMoneyCsv(text, normalizeDate) {
 // Strong identity is scoped to the account. Without it, a matching description
 // and amount alone is not evidence of a duplicate.
 function planMoneyCsvImport(current, files) {
-  const signatures=new Map(), ids=new Set();
+  const signatures=new Map(), ids=new Set(), importedRows=new Set();
   const signature=t=>JSON.stringify([t.account,t.date,t.description.trim().toLowerCase(),Math.round(t.amount*100)]);
   const identity=t=>t.bankImportId?JSON.stringify([t.account,t.bankImportId]):null;
+  const replayKey=t=>typeof t.csvSourceDigest==='string' && Number.isInteger(t.csvSourceRow)
+    ? JSON.stringify([t.account,t.csvSourceDigest,t.csvSourceRow]) : null;
   const cents=value=>moneyNumber(value)?Math.round(Number(value)*100):null;
   const balanceFor=t=>Object.hasOwn(t,'bank')?cents(t.bank):t.balanceSource==='bank'?cents(t.balance):null;
   function index(t, group, balance) {
     const id=identity(t);
     if(id)ids.add(id);
+    const replay=replayKey(t);if(replay)importedRows.add(replay);
     group.count++;
     if(!id)group.noId++;
     if(balance===null){
@@ -172,22 +175,20 @@ function planMoneyCsvImport(current, files) {
   let duplicate=0, skipped=0, statementOrder=0;
   for(const file of files){
     skipped+=file.skipped;
-    const seenBalances=new Map();
-    for(const row of file.transactions){
-      const t={...row,account:file.account,fileName:file.fileName,statementOrder:statementOrder++};
-      const [k,group]=bucket(t);
+    for(const [csvSourceRow,row] of file.transactions.entries()){
+      const t={...row,account:file.account,fileName:file.fileName,statementOrder:statementOrder++,
+        ...(file.digest?{csvSourceDigest:file.digest,csvSourceRow}:{})};
+      const [,group]=bucket(t);
       const id=identity(t), balance=balanceFor(t);
-      if(id && ids.has(id)){duplicate++;continue;}
+      const replay=replayKey(t);
+      if((id && ids.has(id))||(replay && importedRows.has(replay))){duplicate++;continue;}
       let uncertain;
       if(id){
         uncertain=balance===null?group.noId>0:group.unknownNoId>0||group.noIdBalances.has(balance);
       }else if(balance!==null){
-        const balanceKey=JSON.stringify([k,balance]);
-        const seen=seenBalances.get(balanceKey)||{prior:group.balances.get(balance)||0,rows:0};
-        seen.rows++;
-        seenBalances.set(balanceKey,seen);
-        if(seen.rows<=seen.prior){duplicate++;continue;}
-        uncertain=group.unknown>0||seen.rows>1;
+        // A refund and a second purchase can return the account to the
+        // same balance. Without an ID or verified file replay, ask.
+        uncertain=group.unknown>0||group.balances.has(balance);
       }else uncertain=group.count>0;
       (uncertain?review:additions).push(t);
       // Index planned candidates too, so overlapping files submitted together

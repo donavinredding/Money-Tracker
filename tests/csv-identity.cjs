@@ -24,9 +24,12 @@ const sample='2026-12-08';
     const row=(description,balance='',id='',amt=-5)=>[sample,description,amt,balance,id].join(',');
     await upload(readCSV('first.csv',h+row('Repeated vendor',95)));
     await upload(readCSV('overlapping.csv',h+[row('Repeated vendor',95),row('Repeated vendor',90)].join('\n')));
+    await page.getByRole('heading',{name:'Check possible duplicates'}).waitFor();
+    assert.equal(await page.locator('#moneyImportReview input[type=checkbox]').isChecked(),false);
+    await page.getByRole('button',{name:'Import 1 selected'}).click();
     assert.deepEqual((await getRows()).map(t=>t.balance),[95,90]);
     await upload(readCSV('same-file-again.csv',h+[row('Repeated vendor',95),row('Repeated vendor',90)].join('\n')));
-    assert.match(await page.locator('#importPreview').innerText(),/0 added · 2 exact matches/);await close();
+    assert.match(await page.locator('#moneyImportReview').innerText(),/0 new · 1 exact matches · 1 to review/);await close();
 
     await upload(readCSV('two-bank-ids.csv',h+[row('Distinct IDs',85,'0101'),row('Distinct IDs',85,'0102')].join('\n')));
     assert.deepEqual((await getRows()).slice(-2).map(t=>t.bankImportId),['0101','0102']);
@@ -48,6 +51,7 @@ const sample='2026-12-08';
     assert.deepEqual((await getRows()).slice(-2).map(t=>t.description),['No supplied ID or balance','Second new item']);
 
     await upload([readCSV('combined-a.csv',h+row('Across files',55)),readCSV('combined-b.csv',h+[row('Across files',55),row('Across files',50)].join('\n'))]);
+    await page.getByRole('button',{name:'Import 2 selected'}).click();
     assert.equal((await getRows()).filter(r=>r.description==='Across files').length,2);
 
     // Same account/day/description and a zero running balance are legitimate.
@@ -55,9 +59,22 @@ const sample='2026-12-08';
     await upload(readCSV('zero-b.csv',h+row('Zero balance',0,'',-50)));
     assert.match(await page.locator('#importPreview').innerText(),/0 added · 1 exact matches/);await close();
 
+    // A same-day refund followed by another purchase can recreate the old bank balance.
+    await upload(readCSV('coffee-first.csv',h+row('Coffee',95)));
+    const refundThenPurchase=h+[row('Store refund',100,'',5),row('Coffee',95)].join('\n');
+    await upload(readCSV('coffee-second.csv',refundThenPurchase));
+    assert.match(await page.locator('#moneyImportReview').innerText(),/1 new · 0 exact matches · 1 to review/);
+    assert.equal(await page.locator('#moneyImportReview input').isChecked(),false);
+    await page.locator('#moneyImportReview input').check();
+    await page.getByRole('button',{name:'Import 2 selected'}).click();
+    assert.equal((await getRows()).filter(r=>r.description==='Coffee').length,2);
+    await upload(readCSV('coffee-renamed-copy.csv',refundThenPurchase));
+    assert.match(await page.locator('#importPreview').innerText(),/0 added · 2 exact matches/);
+    await close();
+
     // Duplicate review can be cancelled without changing any transaction.
     const old=(await getRows()).length;
-    await upload(readCSV('cancel.csv',h+row('No supplied ID or balance')));
+    await upload(readCSV('cancel.csv',h+[row('No supplied ID or balance'),row('Never committed',50,'cancel-only')].join('\n')));
     await page.locator('#moneyImportReview input[type=checkbox]').first().check();
     await close();
     assert.equal((await getRows()).length,old);
