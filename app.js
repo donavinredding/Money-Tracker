@@ -893,6 +893,11 @@ class MoneyTrackerApp {
       const maxMonths = Math.max(1, Math.min(cfg.maxMonths || 32, 32));
 
       const origin = moneyDate(cfg.startDate) ? cfg.startDate : tmpl.date;
+      const baseAmount = this.getRecurringDefaultAmount(tmpl);
+      const amountOverrides = cfg.amountOverrides || {};
+      const dismissedDates = cfg.dismissedDates || [];
+      const config = { ...cfg, startDate: origin, baseAmount, amountOverrides,
+        dismissedDates: tmpl.reminderDismissed ? [...new Set([...dismissedDates, tmpl.date])] : dismissedDates };
       const startDate = new Date(origin + 'T00:00:00');
       const capDate = new Date(startDate);
       capDate.setMonth(capDate.getMonth() + maxMonths);
@@ -930,7 +935,9 @@ class MoneyTrackerApp {
         const isSkipped = cfg.skippedDates && cfg.skippedDates.includes(dateStr);
 
         if (!alreadyPosted && !isSkipped) {
-          out.push({ ...tmpl, id: `${tmpl.groupId}_${i}`, date: dateStr, ruleConfig: { ...cfg, startDate: origin }, isTemplate: false });
+          out.push({ ...tmpl, id: `${tmpl.groupId}_${i}`, date: dateStr,
+            amount: Object.hasOwn(amountOverrides, dateStr) && Number.isFinite(amountOverrides[dateStr]) ? amountOverrides[dateStr] : baseAmount,
+            reminderDismissed: config.dismissedDates.includes(dateStr), ruleConfig: config, isTemplate: false });
         }
 
         if (freq === 'days') cur.setDate(cur.getDate() + interval);
@@ -944,6 +951,10 @@ class MoneyTrackerApp {
     this.state.transactions = out;
   }
 
+  getRecurringDefaultAmount(tx) {
+    return Number.isFinite(tx.ruleConfig?.baseAmount) ? tx.ruleConfig.baseAmount : Number(tx.amount) || 0;
+  }
+
   collapseRecurringForStorage() {
     const seen = new Set();
     const out = [];
@@ -951,7 +962,11 @@ class MoneyTrackerApp {
       if (t.status === 'estimated' && t.groupId) {
         if (seen.has(t.groupId)) continue;
         seen.add(t.groupId);
-        out.push({ ...t, id: `${this.escapeHtml(t.groupId)}_template`, isTemplate: true });
+        const template = { ...t, id: `${t.groupId}_template`, isTemplate: true,
+          amount: this.getRecurringDefaultAmount(t),
+          date: moneyDate(t.ruleConfig?.startDate) ? t.ruleConfig.startDate : t.date };
+        if (t.ruleConfig?.dismissedDates) delete template.reminderDismissed;
+        out.push(template);
       } else {
         const c = { ...t };
         delete c.isTemplate;
@@ -1143,28 +1158,36 @@ class MoneyTrackerApp {
   }
 
   handleReminderAction(txId, mode) {
-    const newAmt = parseFloat(document.getElementById('reminderNewAmount').value);
-    if (isNaN(newAmt)) return;
+    const input = document.getElementById('reminderNewAmount');
+    if (!input || input.value.trim() === '' || !['once', 'future'].includes(mode)) return;
+    const magnitude = Number(input.value);
+    if (!Number.isFinite(magnitude) || magnitude < 0) return;
 
-    const tx = this.state.transactions.find(t => t.id === txId);
+    const tx = this.state.transactions.find(t => t.id === txId && t.status === 'estimated' && !t.isTemplate && !t.deletedAt);
     if (!tx) return;
-
-    if (mode === 'once') {
+    const defaultAmount = this.getRecurringDefaultAmount(tx);
+    const isExpense = defaultAmount < 0 || (defaultAmount === 0 && tx.category !== 'Income' && tx.flow !== 'Income');
+    const newAmt = isExpense && magnitude !== 0 ? -magnitude : magnitude;
+    if (!tx.groupId) {
       tx.amount = newAmt;
       tx.reminderDismissed = true;
-      this.showToast(`Updated this month's ${tx.description}`);
-    } else if (mode === 'future') {
-      // Templates aren't in memory — update every estimated instance in the group.
-      // collapseRecurringForStorage will lift the first instance back into a template on save.
-      this.state.transactions.forEach(t => {
-        if (t.groupId === tx.groupId && t.status === 'estimated') {
-          t.amount = newAmt;
-        }
-      });
-      tx.reminderDismissed = true;
-      this.showToast(`Updated ${tx.description} for all future months`);
+    } else {
+      const config = tx.ruleConfig || {};
+      const amountOverrides = { ...config.amountOverrides };
+      const dismissedDates = [...new Set([...(config.dismissedDates || []), tx.date])];
+      if (mode === 'once') amountOverrides[tx.date] = newAmt;
+      else delete amountOverrides[tx.date];
+      const baseAmount = mode === 'future' ? newAmt : defaultAmount;
+      for (const item of this.state.transactions) {
+        if (item.groupId !== tx.groupId || item.status !== 'estimated') continue;
+        item.ruleConfig = { ...config, baseAmount, amountOverrides, dismissedDates };
+        item.amount = Object.hasOwn(amountOverrides, item.date) ? amountOverrides[item.date] : baseAmount;
+        item.reminderDismissed = dismissedDates.includes(item.date);
+      }
     }
 
+    this.showToast(mode === 'once' ? `Updated this occurrence of ${tx.description}` :
+      `Updated the recurring amount for ${tx.description}`);
     this.saveState();
     this.closeModal();
     this.renderTabContent(this.currentTab);
@@ -1176,6 +1199,14 @@ class MoneyTrackerApp {
     const tx = this.state.transactions.find(t => t.id === txId);
     if (tx) {
       tx.reminderDismissed = true;
+      if (tx.groupId && tx.status === 'estimated') {
+        const dismissedDates = [...new Set([...(tx.ruleConfig?.dismissedDates || []), tx.date])];
+        for (const item of this.state.transactions) {
+          if (item.groupId === tx.groupId && item.status === 'estimated') {
+            item.ruleConfig = { ...item.ruleConfig, dismissedDates };
+          }
+        }
+      }
       this.saveState();
     }
     this.closeModal();
@@ -2372,20 +2403,20 @@ class MoneyTrackerApp {
     this.renderDashboardView();
   }
 
+  getOrderedLedger(accountKey) {
+    return moneyOrderLedger(this.state.transactions.filter(t=>t.account===accountKey&&t.status!=='estimated'&&!t.deletedAt));
+  }
+
   getBalances(accountKey) {
-    const posted = this.state.transactions.filter(t => t.account === accountKey && t.status !== 'estimated' && !t.deletedAt);
-    let ending = 0;
-    if (posted.length > 0) {
-      const sorted = [...posted].sort((a, b) => new Date(b.date) - new Date(a.date));
-      ending = sorted[0].balance !== undefined ? (parseFloat(sorted[0].balance) || 0) : (parseFloat(sorted[0].amount) || 0);
-    } else {
-      ending = parseFloat(this.state.accounts[accountKey]?.verifiedBalance) || 0;
-    }
+    const posted = this.getOrderedLedger(accountKey);
+    const last = posted.at(-1);
+    const baseline = Number(this.state.accounts[accountKey]?.verifiedBalance) || 0;
+    const ending = last ? (moneyNumber(last.balance) ? Number(last.balance) : baseline + posted.reduce((sum,t)=>sum+(Number(t.amount)||0),0)) : baseline;
     const pendingSum = this.state.pendingItems
       .filter(p => p.account === accountKey && p.status === 'pending')
       .reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
     const vaultTotal = (this.state.vaults || []).reduce((s, v) => s + (parseFloat(v.balance) || 0), 0);
-    return { ledger: ending, pending: pendingSum, available: ending + pendingSum, vaults: vaultTotal };
+    return { ledger: ending, pending: pendingSum, available: (Math.round(ending*100)+Math.round(pendingSum*100))/100, vaults: vaultTotal };
   }
 
   getFilteredTransactions(accountKey) {
@@ -2400,7 +2431,8 @@ class MoneyTrackerApp {
       if (!groups.has(t.groupId)) {
         const cfg = t.ruleConfig || { interval: 1, freq: 'weeks' };
         const int = Math.max(1, cfg.interval || 1);
-        const abs = Math.abs(parseFloat(t.amount) || 0);
+        const amount = this.getRecurringDefaultAmount(t);
+        const abs = Math.abs(amount);
         let monthly = 0;
         if (cfg.freq === 'days') monthly = (abs / int) * (365 / 12);
         else if (cfg.freq === 'weeks') monthly = (abs / int) * (52 / 12);
@@ -2410,8 +2442,8 @@ class MoneyTrackerApp {
           groupId: t.groupId,
           description: t.description,
           category: t.category,
-          amount: parseFloat(t.amount) || 0,
-          monthly: t.amount >= 0 ? monthly : -monthly,
+          amount,
+          monthly: amount >= 0 ? monthly : -monthly,
           ruleConfig: cfg,
           count: 0
         });
@@ -2621,47 +2653,18 @@ class MoneyTrackerApp {
   }
 
   recalculateVaultBalances() {
-    if (!this.state.vaults) return;
-
-    this.state.vaults.forEach(v => {
-      if (v.startingBalance === undefined) {
-        v.startingBalance = parseFloat(v.balance) || 0;
-      }
-      v.balance = parseFloat(v.startingBalance);
-    });
-
-    const norm = (s) => (s || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
-
-    this.state.transactions.filter(t => t.status !== 'estimated' && !t.deletedAt).forEach(t => {
-      const desc = t.description || '';
-      let vaultName = null;
-      let amt = 0;
-
-      const match = desc.match(/^(To|From)\s+(.+?)\s+Vault/i);
-      if (match) {
-        vaultName = match[2].trim();
-        amt = match[1].toUpperCase() === 'TO' ? Math.abs(t.amount) : -Math.abs(t.amount);
-      }
-      else if (desc.startsWith('Transfer to Vault: ')) {
-        vaultName = desc.replace('Transfer to Vault: ', '').trim();
-        amt = Math.abs(t.amount);
-      }
-      else if (desc.startsWith('Transfer from Vault: ')) {
-        vaultName = desc.replace('Transfer from Vault: ', '').trim();
-        amt = -Math.abs(t.amount);
-      }
-
-      if (vaultName && amt !== 0) {
-        const v = this.state.vaults.find(v => norm(v.name) === norm(vaultName));
-        if (v) {
-          v.balance += amt;
-        }
-      }
-    });
-
-    this.state.vaults.forEach(v => {
-      if (v.balance < 0) v.balance = 0;
-    });
+    const vaults=this.state.vaults||[];
+    const totals=new Map();
+    for(const v of vaults){
+      if(v.startingBalance===undefined) v.startingBalance=Number(v.balance)||0;
+      totals.set(v,Math.round((Number(v.startingBalance)||0)*100));
+    }
+    for(const t of this.state.transactions){
+      if(t.deletedAt)continue;
+      const linked=moneyVaultTransferInfo(t,vaults);
+      if(linked)totals.set(linked.vault,totals.get(linked.vault)+linked.cents);
+    }
+    for(const v of vaults)v.balance=Math.max(0,totals.get(v))/100;
   }
 
   recalculateVaultsAndSync() {
@@ -2673,32 +2676,18 @@ class MoneyTrackerApp {
 
   recalculateBalances() {
     this.recalculateVaultBalances();
-    ['CHECKING', 'SAVINGS'].forEach(acc => {
-      // Start from the verified balance (defaults to 0 if never set)
-      let running = parseFloat(this.state.accounts[acc]?.verifiedBalance) || 0;
-
-      const txs = this.state.transactions
-        .filter(t => t.account === acc && t.status !== 'estimated' && !t.deletedAt)
-        .sort((a, b) => {
-          const dA = new Date(a.date).getTime(), dB = new Date(b.date).getTime();
-          return dA !== dB ? dA - dB : (a.id || '').localeCompare(b.id || '');
-        });
-
-      txs.forEach(tx => {
-        const parsedBal = parseFloat(tx.balance);
-        // If the bank gave us a balance (and it's not 0), trust it and snap to it.
-        const hasBankBal = Number.isFinite(parsedBal) && (tx.balanceSource === 'bank' || (tx.balanceSource == null && parsedBal !== 0));
-
-        if (hasBankBal) {
-          running = parsedBal;
-        } else {
-          // No bank balance provided, so we calculate it from the previous running total
-          running += (parseFloat(tx.amount) || 0);
-          tx.balance = running;
-          tx.balanceSource = 'calculated';
+    for(const account of ['CHECKING','SAVINGS']){
+      let cents=Math.round((Number(this.state.accounts[account]?.verifiedBalance)||0)*100);
+      for(const t of this.getOrderedLedger(account)){
+        if(moneyHasBankBalance(t)){
+          cents=Math.round(Number(t.balance)*100);
+        }else{
+          cents+=Math.round((Number(t.amount)||0)*100);
+          t.balance=cents/100;
+          t.balanceSource='calculated';
         }
-      });
-    });
+      }
+    }
   }
 
   /* ============================================================
@@ -4370,8 +4359,7 @@ class MoneyTrackerApp {
     ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
     ctx.clearRect(0, 0, rect.width, 260);
 
-    const txs = this.state.transactions.filter(t => t.account === 'CHECKING' && t.status !== 'estimated' && !t.deletedAt)
-      .sort((a, b) => new Date(a.date) - new Date(b.date));
+    const txs = this.getOrderedLedger('CHECKING');
     if (txs.length === 0) {
       ctx.fillStyle = '#8a8f9e'; ctx.font = '14px Inter'; ctx.textAlign = 'center';
       ctx.fillText('No data', rect.width / 2, 130); return;
@@ -4444,8 +4432,8 @@ class MoneyTrackerApp {
     ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
     ctx.clearRect(0, 0, rect.width, 260);
 
-    const allTxs = this.state.transactions.filter(t => t.status !== 'estimated' && !t.deletedAt)
-      .sort((a, b) => new Date(a.date) - new Date(b.date));
+    const allTxs = [...this.getOrderedLedger('CHECKING'), ...this.getOrderedLedger('SAVINGS')]
+      .sort((a,b)=>String(a.date).localeCompare(String(b.date)));
     const vaultTotal = this.getBalances('SAVINGS').vaults;
     if (allTxs.length === 0) {
       ctx.fillStyle = '#8a8f9e'; ctx.font = '14px Inter'; ctx.textAlign = 'center';
@@ -4469,15 +4457,15 @@ class MoneyTrackerApp {
     let curC = 0, curS = 0, idx = 0;
     while (idx < allTxs.length && new Date(allTxs[idx].date) < start) {
       const tx = allTxs[idx];
-      if (tx.account === 'CHECKING') curC = tx.balance || 0;
-      if (tx.account === 'SAVINGS') curS = tx.balance || 0;
+      if (tx.account === 'CHECKING') curC = Number(tx.balance) || 0;
+      if (tx.account === 'SAVINGS') curS = Number(tx.balance) || 0;
       idx++;
     }
     const data = timeline.map(date => {
       while (idx < allTxs.length && new Date(allTxs[idx].date) <= date) {
         const tx = allTxs[idx];
-        if (tx.account === 'CHECKING') curC = tx.balance || 0;
-        if (tx.account === 'SAVINGS') curS = tx.balance || 0;
+        if (tx.account === 'CHECKING') curC = Number(tx.balance) || 0;
+        if (tx.account === 'SAVINGS') curS = Number(tx.balance) || 0;
         idx++;
       }
       return { date, balance: curC + curS + vaultTotal };
@@ -5147,6 +5135,7 @@ class MoneyTrackerApp {
 
   openImportWizard(btn) {
     this.stagedFiles = [];
+    this.moneyImportPlan = null;
     this.openModal(`
       <div class="modal-overlay active">
         <div class="modal">
@@ -5163,9 +5152,10 @@ class MoneyTrackerApp {
             Choose Checking or Savings for each file before importing.
           </div>
           <div id="importPreview" style="margin-top:1rem;"></div>
+          <div id="moneyImportReview" style="margin-top:1rem;" hidden></div>
           <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1.5rem;">
             <button class="btn" data-action="closeModal">Cancel</button>
-            <button class="btn btn-primary" id="commitImportBtn" data-action="commitImport" disabled>Commit</button>
+            <button class="btn btn-primary" id="commitImportBtn" data-action="commitImport" disabled>Review &amp; import</button>
           </div>
         </div>
       </div>`);
@@ -5176,7 +5166,16 @@ class MoneyTrackerApp {
     document.getElementById('csvInput')?.click();
   }
 
+  clearMoneyImportReview() {
+    this.moneyImportPlan=null;
+    const panel=document.getElementById('moneyImportReview');
+    if(panel){panel.replaceChildren();panel.hidden=true;}
+    const button=document.getElementById('commitImportBtn');
+    if(button)button.textContent='Review & import';
+  }
+
   handleCSVSelect(evt) {
+    this.clearMoneyImportReview();
     this.stagedFiles = Array.from(evt.target.files || []);
     const preview = document.getElementById('importPreview');
     preview.replaceChildren();
@@ -5189,54 +5188,112 @@ class MoneyTrackerApp {
       select.add(new Option('Checking','CHECKING'));
       select.add(new Option('Savings','SAVINGS'));
       select.value=/saving/i.test(file.name)?'SAVINGS':'CHECKING';
+      select.addEventListener('change',()=>this.clearMoneyImportReview());
       label.append(select);preview.append(label);
     }
     document.getElementById('commitImportBtn').disabled=!this.stagedFiles.length;
   }
 
+  showMoneyImportReview(plan, button) {
+    const panel=document.getElementById('moneyImportReview');
+    if(!panel)return;
+    panel.hidden=false;
+    const pageSize=30;
+    const pageCount=Math.ceil(plan.review.length/pageSize);
+    const node=(parent,tag,text)=>{
+      const el=document.createElement(tag);
+      if(text!=null)el.textContent=text;
+      parent.append(el);
+      return el;
+    };
+    const render=()=>{
+      panel.replaceChildren();
+      const heading=node(panel,'h3','Check possible duplicates');
+      heading.tabIndex=-1;
+      node(panel,'p',plan.additions.length+' new · '+plan.duplicate+' exact matches · '+plan.review.length+' to review');
+      node(panel,'p','These rows match by date, description and amount but don’t have enough bank details to tell them apart. Check a row only if you know it is a separate transaction. Unchecked rows will not be added.');
+      const from=plan.page*pageSize;
+      plan.review.slice(from,from+pageSize).forEach((t,index)=>{
+        const i=from+index;
+        const label=node(panel,'label');
+        label.style.cssText='display:flex;gap:.55rem;align-items:flex-start;padding:.5rem 0;overflow-wrap:anywhere;';
+        const input=node(label,'input');
+        input.type='checkbox';input.checked=plan.keep.has(i);
+        node(label,'span',t.date+' · '+t.description+' · '+moneyUSD.format(t.amount)+' · '+(t.account==='SAVINGS'?'Savings':'Checking')+
+          (t.bank===null?'':' · Bank balance '+moneyUSD.format(t.bank))+' · '+t.fileName);
+        input.addEventListener('change',()=>{
+          if(input.checked)plan.keep.add(i);else plan.keep.delete(i);
+          updateLabel();
+        });
+      });
+      if(pageCount>1){
+        const next=(text,move,disabled)=>{
+          const nav=node(panel,'button',text);nav.type='button';nav.className='btn btn-sm';nav.disabled=disabled;
+          nav.addEventListener('click',()=>{plan.page+=move;render();panel.querySelector('h3')?.focus();});
+        };
+        next('Previous',-1,plan.page===0);
+        node(panel,'span',' Page '+(plan.page+1)+' of '+pageCount+' ');
+        next('Next',1,plan.page===pageCount-1);
+      }
+    };
+    const updateLabel=()=>{
+      const count=plan.additions.length+plan.keep.size;
+      button.textContent=count?'Import '+count+' selected':'Finish without adding';
+    };
+    render();
+    updateLabel();
+    panel.querySelector('h3')?.focus();
+  }
+
   async commitImport() {
     if (!this.stagedFiles.length || this.moneyImportBusy) return;
     const pendingBtn=document.getElementById('commitImportBtn');
+    if(!pendingBtn)return;
     const staged=this.stagedFiles.map((file,i)=>({file,account:document.getElementById('money-import-account-'+i)?.value || 'CHECKING'}));
-    const original=this.state;
+    const original=this.state, selection=this.stagedFiles;
+    const unchanged=()=>original===this.state && selection===this.stagedFiles && pendingBtn.isConnected &&
+      !!pendingBtn.closest('.modal-overlay.active') && staged.every(({account},i)=>
+        account===(document.getElementById('money-import-account-'+i)?.value||'CHECKING'));
     pendingBtn.disabled=true; this.moneyImportBusy=true;
-    let files;
     try {
-      files=[];
-      for(const {file,account} of staged){
-        if(file.size>10_000_000)throw new Error(file.name+': choose a CSV under 10 MB.');
-        try {files.push({account,...readMoneyCsv(await file.text(),this.normalizeDateToISO.bind(this))});}
-        catch(error){throw new Error(file.name+': '+error.message);}
-      }
-      if (original!==this.state || !pendingBtn.isConnected || !pendingBtn.closest('.modal-overlay.active')) return;
-      const list=this.state.transactions;
-      const pend=this.state.pendingItems;
-      const signature=t=>JSON.stringify([t.account,t.date,t.description.trim().toLowerCase(),Math.round(t.amount*100)]);
-      const known=new Map();
-      for(const t of list){if(String(t.status).toLowerCase()!=='posted'||!moneyText(t.description))continue;const k=signature(t);known.set(k,1+(known.get(k)||0));}
-      let count=0, duplicate=0, skipped=0, checking=false;
-      const batch=Date.now().toString(36);
-      for(const file of files){
-        skipped+=file.skipped;const seen=new Map();
-        for(const t of file.transactions){
-          t.account=file.account;
-          const k=signature(t);const ordinal=(seen.get(k)||0)+1;seen.set(k,ordinal);
-          if(ordinal<=(known.get(k)||0)){duplicate++;continue;}
-          known.set(k,ordinal);
-          const rule=this._findMatchingRule(t.description,null);
-          const fallback=CATEGORY_RULES.find(r=>t.description.toUpperCase().includes(r.contains));
-          const category=rule?.category||fallback?.category||'Miscellaneous';
-          // Match pending only with the same account, description and amount.
-          const pendingIdx=pend.findIndex(p=>p.account===t.account&&typeof p.description==='string'&&p.description.trim().toLowerCase()===t.description.toLowerCase()&&Math.round(p.amount*100)===Math.round(t.amount*100)&&Math.abs(Date.parse(p.date)-Date.parse(t.date))<=259200000);
-          if(pendingIdx>=0)pend.splice(pendingIdx,1);
-          list.push({id:'tx_'+batch+'_'+String(count).padStart(6,'0')+'_'+Math.random().toString(36).slice(2,7),
-            account:t.account,date:t.date,description:t.description,nickname:rule?.nickname||null,
-            category,flow:CATEGORY_FLOW_MAP[category]||'Flexible Spending',amount:t.amount,balance:t.bank??0,
-            balanceSource:t.bank===null?'calculated':'bank',status:'POSTED'});
-          if(t.account==='CHECKING')checking=true;
-          count++;
+      let plan=this.moneyImportPlan;
+      if(!plan){
+        const files=[];
+        for(const {file,account} of staged){
+          if(file.size>10_000_000)throw new Error(file.name+': choose a CSV under 10 MB.');
+          try {files.push({account,fileName:file.name,...readMoneyCsv(await file.text(),this.normalizeDateToISO.bind(this))});}
+          catch(error){throw new Error(file.name+': '+error.message);}
+        }
+        if(!unchanged())return;
+        plan={...planMoneyCsvImport(original.transactions,files),keep:new Set(),page:0,original};
+        if(plan.review.length){
+          this.moneyImportPlan=plan;
+          this.showMoneyImportReview(plan,pendingBtn);
+          return;
         }
       }
+      if(!unchanged() || plan.original!==original)return;
+      const selected=plan.additions.concat(plan.review.filter((_,i)=>plan.keep.has(i)))
+        .sort((a,b)=>a.statementOrder-b.statementOrder);
+      const list=this.state.transactions;
+      const pend=this.state.pendingItems;
+      let count=0, checking=false;
+      const batch=Date.now().toString(36);
+      for(const t of selected){
+        const rule=this._findMatchingRule(t.description,null);
+        const fallback=CATEGORY_RULES.find(r=>t.description.toUpperCase().includes(r.contains));
+        const category=rule?.category||fallback?.category||'Miscellaneous';
+        // Match pending only with the same account, description and amount.
+        const pendingIdx=pend.findIndex(p=>p.account===t.account&&typeof p.description==='string'&&p.description.trim().toLowerCase()===t.description.toLowerCase()&&Math.round(p.amount*100)===Math.round(t.amount*100)&&Math.abs(Date.parse(p.date)-Date.parse(t.date))<=259200000);
+        if(pendingIdx>=0)pend.splice(pendingIdx,1);
+        list.push({id:'tx_'+batch+'_'+String(count).padStart(6,'0')+'_'+Math.random().toString(36).slice(2,7),
+          account:t.account,date:t.date,description:t.description,nickname:rule?.nickname||null,
+          category,flow:CATEGORY_FLOW_MAP[category]||'Flexible Spending',amount:t.amount,balance:t.bank??0,
+          balanceSource:t.bank===null?'calculated':'bank',status:'POSTED',...(t.bankImportId?{bankImportId:t.bankImportId}:{})});
+        if(t.account==='CHECKING')checking=true;
+        count++;
+      }
+      this.clearMoneyImportReview();
       if(count){
         this.recalculateBalances();this.applyCustomRules();
         this.state.lastImportDate=new Date().toISOString();
@@ -5244,11 +5301,12 @@ class MoneyTrackerApp {
         this.closeModal(true);this.renderTabContent(this.currentTab);
         if(checking)setTimeout(()=>{if(this.state===original&&!document.querySelector('.modal-overlay.active')) this.openReconcileModal();},500);
       }
-      const message=count+' added · '+duplicate+' already imported · '+skipped+' skipped';
+      const notAdded=plan.review.length-plan.keep.size;
+      const message=count+' added · '+plan.duplicate+' exact matches · '+(plan.skipped+notAdded)+' skipped';
       this.showToast(message);
       if(!count)document.getElementById('importPreview')?.append(Object.assign(document.createElement('p'),{textContent:message}));
     }catch(error){this.showToast(error.message);}
-    finally{this.moneyImportBusy=false;pendingBtn.disabled=false;}
+    finally{this.moneyImportBusy=false;pendingBtn.disabled=!this.stagedFiles.length;}
   }
 
   openAddPendingModal() {
@@ -5360,7 +5418,7 @@ class MoneyTrackerApp {
             <input type="number" step="0.01" id="reconcileTargetBalance" value="${ledger.toFixed(2)}" data-ui-input="h7" data-ui-focus="h0" style="font-size:1.2rem; font-weight:700; color:var(--accent-primary);">
           </div>
 
-          <div id="reconcileMathDisplay" style="margin-bottom:1.5rem; text-align:center;"></div>
+          <div id="reconcileMathDisplay" role="status" aria-live="polite" style="margin-bottom:1.5rem; text-align:center;"></div>
 
           <div id="reconcileItemsContainer" style="display:none; margin-bottom:1rem;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
@@ -5388,83 +5446,98 @@ class MoneyTrackerApp {
     this.updateReconcileGap();
   }
 
+  getReconcileDraft() {
+    const target = document.querySelector('#modalContainer .modal-overlay.active #reconcileTargetBalance');
+    if (!target) return null;
+    // Parse user-entered dollars as integer cents, rather than summing floats.
+    const cents = (value) => {
+      const match = /^(-?)(?:(\d+)(?:\.(\d{0,2}))?|\.(\d{1,2}))$/.exec(value);
+      if (!match) return null;
+      const magnitude = Number(match[2] || 0) * 100 + Number((match[3] ?? match[4] ?? '').padEnd(2, '0'));
+      if (!Number.isSafeInteger(magnitude)) return null;
+      return match[1] ? -magnitude : magnitude;
+    };
+
+    const available = this.getBalances('CHECKING').available;
+    const appCents = Number.isFinite(available) ? cents(available.toFixed(2)) : null;
+    const bankCents = cents(target.value);
+    if (bankCents === null || appCents === null || !Number.isSafeInteger(bankCents - appCents)) {
+      return { error: 'Enter a valid available balance with up to two decimal places.' };
+    }
+    const gap = bankCents - appCents;
+    const drafts = [];
+    let added = 0;
+    for (const row of target.closest('.modal').querySelectorAll('#reconcileItemsList > div')) {
+      const input = row.querySelector('.reconcile-item-amount');
+      if (!input.value && !input.validity.badInput) continue;
+      const amount = cents(input.value);
+      if (amount === null || !Number.isSafeInteger(added + Math.abs(amount))) {
+        return { error: 'Enter pending amounts with up to two decimal places.' };
+      }
+      if (!amount) continue;
+      added += Math.abs(amount);
+      drafts.push({
+        description: row.querySelector('.reconcile-item-desc').value.trim() || 'Pending Item',
+        cents: Math.abs(amount)
+      });
+    }
+    return { bankCents, appCents, gap, drafts, added, remaining: Math.abs(gap) - added };
+  }
+
   updateReconcileGap() {
-    const targetInput = document.getElementById('reconcileTargetBalance');
+    const draft = this.getReconcileDraft();
+    if (!draft) return;
     const mathDisplay = document.getElementById('reconcileMathDisplay');
     const itemsContainer = document.getElementById('reconcileItemsContainer');
-    if (!targetInput || !mathDisplay || !itemsContainer) return;
-
-    const target = parseFloat(targetInput.value) || 0;
-    const ledger = this.getBalances('CHECKING').available;
-    const totalGap = target - this.getBalances('CHECKING').available;
-
-    // We use absolute values so the user just types positive numbers
-    let addedPending = 0;
-    document.querySelectorAll('.reconcile-item-amount').forEach(input => {
-      addedPending += Math.abs(parseFloat(input.value) || 0);
-    });
-
-    const isBankLower = totalGap < 0;
-    const absTotalGap = Math.abs(totalGap);
-    const remainingGap = absTotalGap - addedPending;
-
-    if (absTotalGap < 0.01) {
-      mathDisplay.innerHTML = `
-        <div style="font-weight:700; color:var(--accent-positive); font-size:1.1rem;">✓ Balances Match</div>
-        <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.25rem;">No pending charges needed.</div>
-      `;
-      mathDisplay.style.background = 'rgba(0,255,157,0.1)';
-      mathDisplay.style.border = '1px solid rgba(0,255,157,0.3)';
-      mathDisplay.style.padding = '1rem';
-      mathDisplay.style.borderRadius = 'var(--radius-sm)';
-      itemsContainer.style.display = 'none';
-    } else if (Math.abs(remainingGap) < 0.01) {
-      mathDisplay.innerHTML = `
-        <div style="font-weight:700; color:var(--accent-positive); font-size:1.1rem;">✓ Fully Accounted For</div>
-        <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.25rem;">You've added $${addedPending.toFixed(2)} in pending items.</div>
-      `;
-      mathDisplay.style.background = 'rgba(0,255,157,0.1)';
-      mathDisplay.style.border = '1px solid rgba(0,255,157,0.3)';
-      mathDisplay.style.padding = '1rem';
-      mathDisplay.style.borderRadius = 'var(--radius-sm)';
-      itemsContainer.style.display = 'block';
+    const saveButton = mathDisplay.closest('.modal').querySelector('[data-action="saveReconcileItems"]');
+    const dollars = value => (value / 100).toFixed(2);
+    const invalid = Boolean(draft.error) || draft.remaining < 0;
+    saveButton.disabled = invalid;
+    let title, detail, tone;
+    if (draft.error) {
+      title = 'Check your amounts';
+      detail = draft.error;
+      tone = 'negative';
+    } else if (draft.remaining < 0) {
+      title = `Pending items are $${dollars(-draft.remaining)} over the gap`;
+      detail = 'Reduce or remove pending items before saving. Nothing has been saved.';
+      tone = 'negative';
+    } else if (!draft.gap) {
+      title = '✓ Balances Match';
+      detail = 'No pending charges needed.';
+      tone = 'positive';
+    } else if (!draft.remaining) {
+      title = '✓ Fully Accounted For';
+      detail = `You’ve added $${dollars(draft.added)} in pending items.`;
+      tone = 'positive';
     } else {
-      mathDisplay.innerHTML = `
-        <div style="font-weight:700; color:var(--accent-pending); font-size:1.1rem;">
-          Need to add $${remainingGap.toFixed(2)}
-        </div>
-        <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.25rem;">
-          Bank says $${target.toFixed(2)}. App says $${ledger.toFixed(2)}.
-        </div>
-      `;
-      mathDisplay.style.background = 'var(--bg-base)';
-      mathDisplay.style.border = '1px solid var(--accent-pending)';
-      mathDisplay.style.padding = '1rem';
-      mathDisplay.style.borderRadius = 'var(--radius-sm)';
-      itemsContainer.style.display = 'block';
+      title = `Need to add $${dollars(draft.remaining)}`;
+      detail = `Bank says $${dollars(draft.bankCents)}. App says $${dollars(draft.appCents)}.`;
+      tone = 'pending';
     }
+    mathDisplay.innerHTML = `
+      <div style="font-weight:700; color:var(--accent-${tone}); font-size:1.1rem;">${title}</div>
+      <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.25rem;">${detail}</div>
+    `;
+    mathDisplay.style.background = tone === 'positive' ? 'rgba(0,255,157,0.1)' : 'var(--bg-base)';
+    mathDisplay.style.border = `1px solid var(--accent-${tone})`;
+    mathDisplay.style.padding = '1rem';
+    mathDisplay.style.borderRadius = 'var(--radius-sm)';
+    const hasRows = Boolean(itemsContainer.querySelector('.reconcile-item-amount'));
+    itemsContainer.style.display = draft.gap || hasRows ? 'block' : 'none';
   }
 
   addReconcileItemRow() {
     const list = document.getElementById('reconcileItemsList');
-    if (!list) return;
-
-    const target = parseFloat(document.getElementById('reconcileTargetBalance')?.value) || 0;
-    const ledger = this.getBalances('CHECKING').available;
-    const totalGap = Math.abs(target - this.getBalances('CHECKING').available);
-
-    let addedPending = 0;
-    document.querySelectorAll('.reconcile-item-amount').forEach(input => {
-      addedPending += Math.abs(parseFloat(input.value) || 0);
-    });
-
-    const remainingGap = totalGap - addedPending;
+    const draft = this.getReconcileDraft();
+    if (!list || !draft || draft.error) return;
+    const remainingGap = draft.remaining / 100;
 
     const row = document.createElement('div');
     row.style.cssText = 'display:flex; gap:0.5rem; margin-bottom:0.5rem; align-items:center;';
     row.innerHTML = `
       <input type="text" class="reconcile-item-desc" placeholder="Description (e.g. McDonalds)" style="flex:2;">
-      <input type="number" step="0.01" class="reconcile-item-amount" placeholder="Amount" value="${remainingGap > 0.01 ? remainingGap.toFixed(2) : ''}" data-ui-input="h7" style="flex:1;">
+      <input type="number" step="0.01" class="reconcile-item-amount" placeholder="Amount" value="${remainingGap > 0 ? remainingGap.toFixed(2) : ''}" data-ui-input="h7" style="flex:1;">
       <button class="btn btn-sm btn-danger" data-ui-click="h21">✕</button>
     `;
     list.appendChild(row);
@@ -5474,61 +5547,31 @@ class MoneyTrackerApp {
   }
 
   saveReconcileItems() {
-    if (!document.querySelector('#modalContainer .modal-overlay.active #reconcileMathDisplay')) return;
-
-    const targetInput = document.getElementById('reconcileTargetBalance');
-    if (!targetInput) return;
-
-    const target = parseFloat(targetInput.value);
-    if (!Number.isFinite(target)) { this.showToast('Enter your available balance before saving.'); targetInput.focus(); return; }
-    const totalGap = target - this.getBalances('CHECKING').available;
-
-    // If Bank is lower than App (e.g. 828 vs 909), we need to subtract money.
-    const isExpense = totalGap < 0;
-
-    let addedTotal = 0;
-    let addedCount = 0;
-
-    document.querySelectorAll('#reconcileItemsList > div').forEach(row => {
-      const desc = row.querySelector('.reconcile-item-desc').value.trim() || 'Pending Item';
-      let amt = Math.abs(parseFloat(row.querySelector('.reconcile-item-amount').value) || 0);
-
-      if (amt !== 0) {
-        // Apply the negative sign for the database
-        const finalAmt = isExpense ? -amt : amt;
-
-        this.state.pendingItems.push({
-          id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          account: 'CHECKING',
-          date: new Date().toISOString().split('T')[0],
-          description: desc,
-          amount: finalAmt,
-          status: 'pending'
-        });
-        addedTotal += amt;
-        addedCount++;
-      }
-    });
-
-    const absTotalGap = Math.abs(totalGap);
-    const remainingGap = absTotalGap - addedTotal;
-
-    if (remainingGap > 0.01) {
-      const finalAmt = isExpense ? -remainingGap : remainingGap;
-      this.state.pendingItems.push({
-        id: `p_${Date.now()}_adj`,
-        account: 'CHECKING',
-        date: new Date().toISOString().split('T')[0],
-        description: 'Pending Adjustment',
-        amount: finalAmt,
-        status: 'pending'
-      });
-      this.showToast('Auto-adjusted remaining gap.');
-    } else if (addedCount > 0) {
-      this.showToast('Pending items synced perfectly!');
+    const draft = this.getReconcileDraft();
+    if (!draft) return;
+    if (draft.error || draft.remaining < 0) {
+      this.updateReconcileGap();
+      return;
     }
 
-    this.saveState();
+    const sign = draft.gap < 0 ? -1 : 1;
+    const rows = [...draft.drafts];
+    if (draft.remaining > 0) {
+      rows.push({ description: 'Pending Adjustment', cents: draft.remaining });
+    }
+    if (rows.length) {
+      const date = new Date().toISOString().split('T')[0];
+      this.state.pendingItems.push(...rows.map((row, i) => ({
+        id: `p_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+        account: 'CHECKING',
+        date,
+        description: row.description,
+        amount: sign * row.cents / 100,
+        status: 'pending'
+      })));
+      this.saveState();
+      this.showToast(draft.remaining > 0 ? 'Auto-adjusted remaining gap.' : 'Pending items synced perfectly!');
+    }
     this.closeModal(true);
     this.refreshCurrentView();
   }
@@ -5557,7 +5600,10 @@ class MoneyTrackerApp {
     const name = document.getElementById('vaultName').value.trim();
     const bal = Math.max(0, parseFloat(document.getElementById('vaultInitialBalance').value) || 0);
     if (!name) return;
-    this.state.vaults.push({ id: `v_${Date.now()}`, name, balance: bal, startingBalance: bal });
+    if (this.state.vaults.some(v=>v.name.trim().toLowerCase()===name.toLowerCase())) {
+      this.showToast('Choose a different name; a vault already uses that name.');return;
+    }
+    this.state.vaults.push({ id: 'v_'+Date.now()+'_'+Math.random().toString(36).slice(2,9), name, balance: bal, startingBalance: bal });
     this.saveState();
     this.closeModal();
     this.renderTabContent(this.currentTab);
@@ -5572,7 +5618,7 @@ class MoneyTrackerApp {
       <div class="modal-overlay active">
         <div class="modal">
           <h2 style="font-size:1.2rem; font-weight:700; margin-bottom:1rem;">Transfer to ${this.escapeHtml(vault.name)}</h2>
-          <input type="hidden" id="transferVaultId" value="${vaultId}">
+          <input type="hidden" id="transferVaultId" value="${this.escapeHtml(vaultId)}">
           <div style="display:flex; flex-direction:column; gap:0.75rem;">
             <div><label class="stat-label">From Account</label>
               <select id="transferFromAccount">
@@ -5590,25 +5636,30 @@ class MoneyTrackerApp {
   }
 
   saveVaultTransfer() {
-    const vaultId = document.getElementById('transferVaultId').value;
-    const from = document.getElementById('transferFromAccount').value;
-    const amount = parseFloat(document.getElementById('transferAmount').value);
-    if (isNaN(amount) || amount <= 0) { alert('Enter valid amount'); return; }
+    const vaultId = document.getElementById('transferVaultId')?.value;
+    const from = document.getElementById('transferFromAccount')?.value;
+    const raw = document.getElementById('transferAmount')?.value;
+    const cents=Math.round(Number(raw)*100);
+    if (!moneyNumber(raw) || !Number.isSafeInteger(cents) || cents<=0 || Math.abs(Number(raw)*100-cents)>0.000001) {
+      this.showToast('Enter a positive amount in dollars and cents.');return;
+    }
     const vault = this.state.vaults.find(v => v.id === vaultId);
-    if (!vault) return;
-    if (this.getBalances(from).available < amount) { alert('Insufficient funds'); return; }
+    if (!vault || !['CHECKING','SAVINGS'].includes(from)) return;
+    const previousBalance = Math.round(this.getBalances(from).available*100);
+    if (previousBalance<cents) { this.showToast('Not enough available in '+(from==='CHECKING'?'Checking':'Savings')+'.'); return; }
+    const now=new Date();
+    const date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
     this.state.transactions.push({
-      id: `tx_${Date.now()}_out`, account: from,
-      date: new Date().toISOString().split('T')[0],
-      description: `Transfer to Vault: ${this.escapeHtml(vault.name)}`,
-      category: 'Transfers', flow: 'Internal Transfer',
-      amount: -amount, balance: 0, status: 'POSTED'
+      id: 'tx_'+Date.now()+'_'+Math.random().toString(36).slice(2,9)+'_vault', account: from,
+      date, description: 'Transfer to Vault: '+vault.name, vaultId: vault.id, vaultDirection: 'to',
+      category: 'Transfers', flow: 'Internal Transfer', locked: true,
+      amount: -cents/100, balanceSource:'calculated', status: 'POSTED'
     });
     this.recalculateBalances();
     this.saveState();
     this.closeModal();
-    this.renderTabContent(this.currentTab);
-    this.showToast(`Transferred $${amount.toFixed(2)}`);
+    this.refreshCurrentView();
+    this.showToast('Transferred '+moneyUSD.format(cents/100)+' to '+vault.name);
   }
 
   openEditBalanceModal(btn) {
@@ -5674,60 +5725,31 @@ class MoneyTrackerApp {
   }
 
   saveEditedVault() {
-    const id = document.getElementById('editVaultId').value;
-    const name = document.getElementById('editVaultName').value.trim();
-    const bal = Math.max(0, parseFloat(document.getElementById('editVaultBalance').value) || 0);
-    const v = this.state.vaults.find(x => x.id === id);
-
-    if (v) {
-      const oldName = v.name;
-      if (name !== oldName) {
-        const oldNorm = (oldName || '').toLowerCase();
-        const hasHistory = this.state.transactions.some(t =>
-          t.status !== 'estimated' &&
-          t.description &&
-          t.description.toLowerCase().includes(oldNorm) &&
-          /vault/i.test(t.description)
-        );
-        if (hasHistory && !confirm(
-          `Rename vault from "${oldName}" to "${name}"?\n\n` +
-          `Historical "Transfer to/from Vault: ${oldName}" transactions will no longer count toward this vault's balance. ` +
-          `The balance you entered above will be preserved as the new baseline.`
-        )) return;
-      }
-
-      let txSum = 0;
-      const norm = (s) => (s || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
-      const vNorm = norm(name);
-
-      this.state.transactions.filter(t => t.status !== 'estimated').forEach(t => {
-        const desc = t.description || '';
-        let matchedName = null;
-        let amt = 0;
-        const match = desc.match(/^(To|From)\s+(.+?)\s+Vault/i);
-        if (match) {
-          matchedName = match[2].trim();
-          amt = match[1].toUpperCase() === 'TO' ? Math.abs(t.amount) : -Math.abs(t.amount);
-        } else if (desc.startsWith('Transfer to Vault: ')) {
-          matchedName = desc.replace('Transfer to Vault: ', '').trim();
-          amt = Math.abs(t.amount);
-        } else if (desc.startsWith('Transfer from Vault: ')) {
-          matchedName = desc.replace('Transfer from Vault: ', '').trim();
-          amt = -Math.abs(t.amount);
-        }
-
-        if (matchedName && norm(matchedName) === vNorm) {
-          txSum += amt;
-        }
-      });
-
-      v.startingBalance = bal - txSum;
-      v.name = name;
-      v.balance = bal;
+    const id=document.getElementById('editVaultId')?.value;
+    const name=document.getElementById('editVaultName')?.value.trim();
+    const raw=document.getElementById('editVaultBalance')?.value;
+    const cents=Math.round(Number(raw)*100);
+    const vault=this.state.vaults.find(v=>v.id===id);
+    if(!vault||!name||!moneyNumber(raw)||!Number.isSafeInteger(cents)||cents<0){
+      this.showToast('Enter a vault name and a valid nonnegative balance.');return;
     }
+    if(this.state.vaults.some(v=>v!==vault&&v.name.trim().toLowerCase()===name.toLowerCase())){
+      this.showToast('Choose a different name; a vault already uses that name.');return;
+    }
+    let activity=0;
+    // Convert unambiguous legacy name links before changing the name.
+    for(const t of this.state.transactions){
+      const link=moneyVaultTransferInfo(t,this.state.vaults);
+      if(link?.vault!==vault)continue;
+      if (!t.vaultId) { t.vaultId=vault.id; t.vaultDirection=link.direction; }
+      if(!t.deletedAt)activity+=link.cents;
+    }
+    vault.name=name;
+    vault.startingBalance=(cents-activity)/100;
+    this.recalculateVaultBalances();
     this.saveState();
     this.closeModal();
-    this.renderTabContent(this.currentTab);
+    this.refreshCurrentView();
   }
 
   deleteVault() {
@@ -6211,8 +6233,8 @@ class MoneyTrackerApp {
       description: first.description,
       account: first.account,
       category: first.category,
-      amount: first.amount,
-      startDate: first.date,
+      amount: this.getRecurringDefaultAmount(first),
+      startDate: cfg.startDate || first.date,
       interval: cfg.interval || 1,
       freq: cfg.freq || 'months',
       endType,
@@ -6453,6 +6475,10 @@ class MoneyTrackerApp {
       : { interval, freq, endType: 'count', endVal: count, count, maxMonths: 32, reminderDays };
 
     if (isEdit) {
+      const previous = this.state.transactions.find(t => t.status === 'estimated' && t.groupId === finalGroupId)?.ruleConfig;
+      for (const key of ['amountOverrides', 'skippedDates', 'dismissedDates']) {
+        if (previous?.[key]) ruleConfig[key] = previous[key];
+      }
       this.state.transactions = this.state.transactions.filter(
         t => !(t.status === 'estimated' && t.groupId === finalGroupId)
       );

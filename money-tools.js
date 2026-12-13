@@ -118,6 +118,7 @@ function readMoneyCsv(text, normalizeDate) {
   const creditCol=col('credit','deposit','deposits');
   const balanceCol=col('balance','runningbalance','accountbalance','availablebalance','endingbalance');
   const statusCol=col('status','transactionstatus');
+  const idCol=col('transactionid','banktransactionid','transactionnumber','fitid','uniquetransactionid');
   if(dateCol<0||descCol<0||(amountCol<0&&debitCol<0&&creditCol<0))throw new Error('No Date, Description and Amount (or Debit/Credit) headers found.');
   function amount(input){
     const clean=(input??'').trim().replace(/[$,]/g,'').replace(/^\(([^)]+)\)$/,'-$1');
@@ -132,7 +133,129 @@ function readMoneyCsv(text, normalizeDate) {
     const debit=amount(cells[debitCol]),credit=amount(cells[creditCol]);
     const value=amountCol>=0?amount(cells[amountCol]):(debit==null&&credit==null?null:Math.abs(credit||0)-Math.abs(debit||0));
     if(!moneyDate(date)||!description||value===null||/pending|declined|cancelled|canceled/i.test(cells[statusCol]??'')){skipped++;continue;}
-    transactions.push({date,description,amount:value,bank:amount(cells[balanceCol])});
+    transactions.push({date,description,amount:value,bank:amount(cells[balanceCol]),...(cells[idCol]?.trim()?{bankImportId:cells[idCol].trim()}:{})});
   }
   return {transactions,skipped};
+}
+
+
+// Strong identity is scoped to the account. Without it, a matching description
+// and amount alone is not evidence of a duplicate.
+function planMoneyCsvImport(current, files) {
+  const signatures=new Map(), ids=new Set();
+  const signature=t=>JSON.stringify([t.account,t.date,t.description.trim().toLowerCase(),Math.round(t.amount*100)]);
+  const identity=t=>t.bankImportId?JSON.stringify([t.account,t.bankImportId]):null;
+  const cents=value=>moneyNumber(value)?Math.round(Number(value)*100):null;
+  const balanceFor=t=>Object.hasOwn(t,'bank')?cents(t.bank):t.balanceSource==='bank'?cents(t.balance):null;
+  function index(t, group, balance) {
+    const id=identity(t);
+    if(id)ids.add(id);
+    group.count++;
+    if(!id)group.noId++;
+    if(balance===null){
+      group.unknown++;
+      if(!id)group.unknownNoId++;
+    }else{
+      group.balances.set(balance,(group.balances.get(balance)||0)+1);
+      if(!id)group.noIdBalances.set(balance,(group.noIdBalances.get(balance)||0)+1);
+    }
+  }
+  function bucket(t) {
+    const k=signature(t);
+    if(!signatures.has(k))signatures.set(k,{count:0,noId:0,unknown:0,unknownNoId:0,balances:new Map(),noIdBalances:new Map()});
+    return [k,signatures.get(k)];
+  }
+  for(const t of current){
+    if(String(t.status).toLowerCase()==='posted' && moneyText(t.description))index(t,bucket(t)[1],balanceFor(t));
+  }
+  const additions=[], review=[];
+  let duplicate=0, skipped=0, statementOrder=0;
+  for(const file of files){
+    skipped+=file.skipped;
+    const seenBalances=new Map();
+    for(const row of file.transactions){
+      const t={...row,account:file.account,fileName:file.fileName,statementOrder:statementOrder++};
+      const [k,group]=bucket(t);
+      const id=identity(t), balance=balanceFor(t);
+      if(id && ids.has(id)){duplicate++;continue;}
+      let uncertain;
+      if(id){
+        uncertain=balance===null?group.noId>0:group.unknownNoId>0||group.noIdBalances.has(balance);
+      }else if(balance!==null){
+        const balanceKey=JSON.stringify([k,balance]);
+        const seen=seenBalances.get(balanceKey)||{prior:group.balances.get(balance)||0,rows:0};
+        seen.rows++;
+        seenBalances.set(balanceKey,seen);
+        if(seen.rows<=seen.prior){duplicate++;continue;}
+        uncertain=group.unknown>0||seen.rows>1;
+      }else uncertain=group.count>0;
+      (uncertain?review:additions).push(t);
+      // Index planned candidates too, so overlapping files submitted together
+      // don't create extra copies. Ambiguous, weaker rows still require review.
+      index(t,group,balance);
+    }
+  }
+  return {additions,review,duplicate,skipped};
+}
+
+// A statement balance of zero is valid. Nonzero legacy balances have no source
+// flag, so preserve how old profiles treated them.
+function moneyHasBankBalance(tx) {
+  if (!moneyNumber(tx.balance)) return false;
+  return tx.balanceSource === 'bank' || (tx.balanceSource == null && Number(tx.balance) !== 0);
+}
+
+function moneyOrderLedger(rows) {
+  // Stable insertion order is the fallback when no statement sequence is known.
+  const sorted = [...rows].sort((a,b) => String(a.date).localeCompare(String(b.date)));
+  for (let start=0; start<sorted.length;) {
+    if (!moneyHasBankBalance(sorted[start])) { start++; continue; }
+    let end=start+1;
+    while (end<sorted.length && sorted[end].date===sorted[start].date && moneyHasBankBalance(sorted[end])) end++;
+    // Infer same-day order only if the bank balances form one unambiguous chain.
+    // Never move a manual/calculated row across a bank-provided anchor.
+    if (end-start>1) {
+      const from=new Map(), results=new Set();
+      let valid=true;
+      for(let i=start;i<end;i++){
+        const t=sorted[i], after=Math.round(Number(t.balance)*100), amount=Math.round(Number(t.amount)*100);
+        const before=after-amount;
+        if(!Number.isSafeInteger(after)||!Number.isSafeInteger(before)||from.has(before)||results.has(after)){valid=false;break;}
+        from.set(before,{t,after});results.add(after);
+      }
+      if(valid){
+        const starts=[...from.keys()].filter(key=>!results.has(key));
+        if(starts.length===1){
+          const ordered=[];let at=starts[0];
+          while(from.has(at)&&ordered.length<end-start){const row=from.get(at);ordered.push(row.t);at=row.after;}
+          if(ordered.length===end-start)for(let i=0;i<ordered.length;i++)sorted[start+i]=ordered[i];
+        }
+      }
+    }
+    start=end;
+  }
+  return sorted;
+}
+
+function moneyVaultTransferInfo(tx, vaults) {
+  if (!tx || tx.status==='estimated') return null;
+  const cents=Math.round(Math.abs(Number(tx.amount))*100);
+  if(!Number.isSafeInteger(cents)||!cents) return null;
+  if(tx.vaultId){
+    const vault=vaults.find(v=>v.id===tx.vaultId);
+    if(!vault||!['to','from'].includes(tx.vaultDirection))return null;
+    return {vault,cents:tx.vaultDirection==='to'?cents:-cents,direction:tx.vaultDirection};
+  }
+  const desc=typeof tx.description==='string'?tx.description.trim():'';
+  const match=desc.match(/^Transfer (to|from) Vault:\s*(.+)$/i) || desc.match(/^(To|From)\s+(.+?)\s+Vault\b/i);
+  if(!match)return null;
+  const direction=match[1].toLowerCase();
+  const label=match[2].trim();
+  const htmlLegacy=label.replace(/&(amp|quot|#39|lt|gt);/g,(_,key)=>({amp:'&',quot:'"', '#39':"'",lt:'<',gt:'>'})[key]);
+  const folded=s=>String(s??'').normalize('NFKC').trim().toLowerCase();
+  const exact=vaults.filter(v=>[folded(label),folded(htmlLegacy)].includes(folded(v.name)));
+  const norm=s=>folded(s).replace(/[^\p{L}\p{N}]/gu,'');
+  const fallback=norm(htmlLegacy)?vaults.filter(v=>norm(v.name)===norm(htmlLegacy)):[];
+  const vault=exact.length===1?exact[0]:!exact.length&&fallback.length===1?fallback[0]:null;
+  return vault?{vault,cents:direction==='to'?cents:-cents,direction}:null;
 }
