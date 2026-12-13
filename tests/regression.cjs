@@ -30,10 +30,12 @@ const example={version:2,accounts:{CHECKING:{id:'CHECKING',name:'Checking',verif
     return reply([row]);
    });
    await page.goto(site);
+   const go=async tab=>{const link=page.locator('#tabStrip [data-tab="'+tab+'"]');if(!(await link.isVisible()))await page.locator('.money-tools-trigger').click();await link.click();};
+   const header=async selector=>{const link=page.locator(selector);if(!(await link.isVisible()))await page.locator('.money-manage-disclosure summary').click();await link.click();};
    await page.locator('#moneyMonthly').getByText('Monthly cash flow').waitFor();
    assert.equal(await page.evaluate(()=>Math.round(document.documentElement.scrollWidth)),width);
    for(const tab of ['calendar','checking','savings','forecaster','paycheck','networth','debts','apy','dashboard']){
-    await page.locator('#tabStrip [data-tab="'+tab+'"]').click();
+    await go(tab);
     assert.ok(await page.locator('#mainContent').innerText());
    }
    // Version 2 real profile stays local; all requests are intercepted, and no live sync is attempted.
@@ -43,7 +45,7 @@ const example={version:2,accounts:{CHECKING:{id:'CHECKING',name:'Checking',verif
      await page.locator('#jsonInput').setInputFiles({name:'Private test copy.json',mimeType:'application/json',buffer:real});
      await page.waitForFunction(()=>app.activeProfile==='Private test copy');
      assert.ok(await page.evaluate(()=>app.state.transactions.length>2000));
-     await page.locator('#tabStrip [data-tab=networth]').click();
+     await go('networth');
      await page.locator('#tabStrip [data-tab=dashboard]').click();
    }
    await page.evaluate(base=>app.restoreProfileCopy(base,'Synthetic test'),example);
@@ -79,7 +81,7 @@ const example={version:2,accounts:{CHECKING:{id:'CHECKING',name:'Checking',verif
    await page.locator('#tabStrip [data-tab=dashboard]').click();
    assert.equal(await page.locator('#dashSpendingRange').inputValue(),'last_week');
    assert.match(await page.locator('#moneyMonthly').innerText(),/\$37\.00/);
-   await page.locator('#moneyBackupButton').click();
+   await header('#moneyBackupButton');
    await page.getByText('How to move a profile to another device').click();
    await page.getByText('On the other device:',{exact:true}).waitFor();
    const xyz=await page.locator('.money-backup-dialog').boundingBox();
@@ -95,7 +97,7 @@ const example={version:2,accounts:{CHECKING:{id:'CHECKING',name:'Checking',verif
     assert.equal(await page.locator('#reconcileTargetBalance').count(),0);
     assert.equal(await page.evaluate(()=>app.state.pendingItems.length),0);
     await page.evaluate(()=>app.restoreProfileCopy({version:2, accounts:{CHECKING:{id:'CHECKING',name:'Checking',verifiedBalance:100},SAVINGS:{id:'SAVINGS',name:'Savings',verifiedBalance:250}},transactions:[]},'Clean backup test'));
-    await page.getByRole('button',{name:'Import CSV'}).click();
+    await header('[data-action=openImportWizard]');
     const csv=Buffer.from('Date,Description,Type,Amount,Balance\n2026-12-01,Example shop,Debit,-10,0\n2026-12-01,Example shop,Debit,-10,-10');
     async function csvImport(){
      await page.locator('#csvInput').setInputFiles({name:'sample.csv',mimeType:'text/csv',buffer:csv});
@@ -104,11 +106,14 @@ const example={version:2,accounts:{CHECKING:{id:'CHECKING',name:'Checking',verif
      await page.waitForFunction(()=>!app.moneyImportBusy);
     }
     await csvImport();
+    assert.equal(await page.evaluate(()=>app.state.transactions.filter(t=>t.description==='Example shop').length),0);
+    await page.locator('#commitImportBtn').click();
+    await page.getByRole('button',{name:'Done',exact:true}).click();
     assert.deepEqual(await page.evaluate(()=>app.state.transactions.filter(t=>t.description==='Example shop').map(t=>[t.account,t.balance,t.balanceSource])),[['SAVINGS',0,'bank'],['SAVINGS',-10,'bank']]);
-    await page.getByRole('button',{name:'Import CSV'}).click();await csvImport();
+    await header('[data-action=openImportWizard]');await csvImport();
     assert.equal(await page.evaluate(()=>app.state.transactions.filter(t=>t.description==='Example shop').length),2);
     await page.getByRole('button',{name:'Cancel',exact:true}).click();
-    await page.locator('#moneyBackupButton').click();
+    await header('#moneyBackupButton');
     await page.locator('[name=email]').fill('local-test@example.invalid');
     await page.locator('[name=password]').fill('Test login never sent live');
     await page.locator('#money-cloud-auth button').click();

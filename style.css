@@ -1040,22 +1040,10 @@ select option {
     margin-bottom: 0.5rem !important;
   }
 
-  /* 9 & 10. Lock and Trash (Absolute bottom right) */
-  #checkingTable td:nth-child(9),
-  #checkingTable td:nth-child(10) {
-    position: absolute !important;
-    bottom: 0.85rem !important;
-    width: auto !important;
-    font-size: 1.25rem !important; /* Bigger tap target */
-    padding: 0.25rem !important;
-  }
-  #checkingTable td:nth-child(9) { right: 3.25rem !important; } /* Lock */
-  #checkingTable td:nth-child(10) { right: 0.85rem !important; } /* Trash */
-  
-  /* Fix spacing for pending item action buttons */
-  #checkingTable td:nth-child(10) > div {
-    flex-direction: row !important;
-  }
+  #checkingTable .cat-select { min-height: 40px; max-width: 100%; }
+  #checkingTable .checking-actions { margin-top: .25rem; }
+  #checkingTable .checking-actions-list { flex-direction: row; flex-wrap: wrap; }
+
 }
 .money-monthly { margin:1.25rem 0; }
 .money-month-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.7rem; }
@@ -1082,3 +1070,139 @@ select option {
 .money-backup-dialog [hidden] {display:none !important;}
 .money-backup-status { font-size:.88rem; overflow-wrap:anywhere; }
 @media(max-width:580px) { .money-donut-layout {grid-template-columns:minmax(0,1fr); gap:.5rem;} .money-month-grid > div {padding:.45rem;} }
+
+
+/* Keep the regular desktop shortcuts; collapse secondary navigation on phones. */
+.money-header-disclosure > summary { display: none; }
+.money-header-actions, .money-tool-links {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+.money-tool-links { gap: 0; flex-wrap: nowrap; }
+.money-header-disclosure summary, .checking-actions summary { cursor: pointer; list-style: none; }
+.money-header-disclosure summary::-webkit-details-marker,
+.checking-actions summary::-webkit-details-marker { display: none; }
+.money-header-disclosure summary:focus-visible,
+.checking-actions summary:focus-visible,
+.checking-actions button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.checking-actions > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  min-height: 36px;
+}
+.checking-actions > summary::after { content: '▾'; }
+.checking-actions[open] > summary::after { content: '▴'; }
+.checking-actions-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .35rem;
+  margin-top: .35rem;
+}
+.checking-actions-list > button { min-height: 36px; max-width: 100%; white-space: normal; }
+
+@media (max-width: 768px) {
+  .top-bar { padding: .3rem .65rem; gap: .5rem; flex-wrap: nowrap; }
+  .top-bar .brand { font-size: .79rem; letter-spacing: .07em; gap: .4rem; white-space: nowrap; }
+  .top-bar .brand-icon { width: 17px; height: 17px; }
+  .money-header-disclosure { position: relative; }
+  .money-header-disclosure > summary {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 42px;
+    white-space: nowrap;
+  }
+  .money-header-disclosure[open] > summary { color: var(--accent-primary); }
+  .money-header-actions, .money-tool-links {
+    position: absolute;
+    top: calc(100% + .25rem);
+    right: 0;
+    z-index: 110;
+    display: grid;
+    gap: .25rem;
+    width: max-content;
+    min-width: 10rem;
+    max-height: 60dvh;
+    overflow-y: auto;
+    padding: .35rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-glow);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+  }
+  .money-header-actions .btn, .money-tool-links .tab-btn {
+    min-height: 44px;
+    width: 100%;
+    text-align: left;
+    padding: .55rem .7rem;
+  }
+  .money-header-actions #notificationBadge { position: static !important; margin-left: .25rem; }
+  .top-bar { position: relative; z-index: 1; }
+  .nav-tabs {
+    display: grid;
+    grid-template-columns: repeat(6, auto);
+    justify-content: space-between;
+    align-items: stretch;
+    padding: 0 .25rem;
+    gap: 0;
+    overflow: visible;
+  }
+  .nav-tabs > .tab-btn, .nav-tabs .money-tools-trigger {
+    min-height: 44px;
+    padding: .25rem .2rem;
+    font-size: clamp(.65rem, 2.72vw, .87rem);
+  }
+  .money-chart-heading { flex-wrap: wrap; gap: .4rem; }
+  .checking-actions > summary, .checking-actions-list > button { min-height: 44px; }
+  #checkingTable tr[data-tx-row] { padding: .65rem .8rem !important; margin-bottom: .55rem !important; }
+  #checkingTable td:nth-child(2), #checkingTable td:nth-child(3), #checkingTable td:nth-child(4),
+  #checkingTable td:nth-child(6), #checkingTable td:nth-child(8) { margin-bottom: .3rem !important; }
+  #checkingTable td:nth-child(3) > div { overflow-wrap: anywhere; }
+  #checkingTable td:nth-child(1) input { margin: .3rem; }
+}
+
+/* Statement import: the preview displays signed activity, not a ledger balance. */
+#moneyImportReview h3, #moneyImportReview h4 {
+  margin: 0 0 .5rem;
+}
+.money-import-detail {
+  color: var(--text-muted);
+  line-height: 1.45;
+  margin: .5rem 0;
+}
+.money-import-movement {
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  margin: .65rem 0;
+  padding: .65rem .75rem;
+}
+
+/* Dashboard Payday Plan */
+.payday-plan { display: grid; gap: .8rem; border-color: var(--border-subtle); }
+.payday-plan h2, .payday-plan p { margin: 0; }
+.payday-plan p, .payday-plan small { color: var(--text-muted); font-size: .9rem; }
+.payday-plan-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; }
+.payday-plan-head > div { min-width: 0; }
+.payday-plan-head label, .payday-buffer label { display: block; margin-bottom: .25rem; font-size: .85rem; font-weight: 600; }
+.payday-plan :is(select, input, button) { min-height: 40px; }
+.payday-plan :is(select, input) { background: var(--bg-base); color: var(--text-main); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: .45rem .55rem; max-width: 100%; }
+.payday-plan :is(summary, select, input, button):focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.payday-plan-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .75rem; }
+.payday-plan-result > strong { font-size: clamp(1.5rem, 6vw, 2.5rem); line-height: 1; overflow-wrap: anywhere; }
+.payday-plan-result > span { color: var(--text-muted); }
+.payday-plan .payday-available { color: var(--accent-positive); }
+.payday-plan .payday-shortfall { color: var(--accent-negative); }
+.payday-buffer > div { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.payday-buffer input { width: 8rem; }
+.payday-plan details { border-top: 1px solid var(--border-subtle); }
+.payday-plan summary { padding: .65rem 0; cursor: pointer; }
+.payday-plan dl { margin: 0 0 .75rem; max-width: 36rem; }
+.payday-plan dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; padding-block: .35rem; border-bottom: 1px solid var(--border-subtle); }
+.payday-plan dt { min-width: 0; overflow-wrap: anywhere; }
+.payday-plan dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.payday-plan > .btn { justify-self: start; }

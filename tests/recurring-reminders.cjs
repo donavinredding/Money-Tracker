@@ -14,6 +14,7 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
    return [day(1),day(8),day(15),day(22)];
   });
   const open=async date=>{
+   if(!(await page.locator("#notificationBellBtn").isVisible()))await page.locator(".money-manage-disclosure summary").click();
    await page.locator('#notificationBellBtn').click();
    await page.getByText('Due: '+date,{exact:true}).locator('../..').getByRole('button',{name:'Review'}).click();
   };

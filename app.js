@@ -1238,9 +1238,44 @@ class MoneyTrackerApp {
     if (this._eventsBound) return;
     this._eventsBound = true;
 
+    const mobileHeader = window.matchMedia('(max-width: 768px)');
+    const headerDisclosures = document.querySelectorAll('.money-header-disclosure');
+    const syncHeader = () => headerDisclosures.forEach(item => { item.open = !mobileHeader.matches; });
+    syncHeader();
+    mobileHeader.addEventListener('change', syncHeader);
+    const openDisclosures = () => document.querySelectorAll(mobileHeader.matches
+      ? '.money-header-disclosure[open], .checking-actions[open]' : '.checking-actions[open]');
+    document.addEventListener('click', (e) => {
+      for (const disclosure of openDisclosures()) {
+        if (!disclosure.contains(e.target)) disclosure.open = false;
+      }
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      for (const disclosure of openDisclosures()) {
+        if (!disclosure.contains(e.target)) continue;
+        e.preventDefault();
+        disclosure.open = false;
+        disclosure.querySelector('summary')?.focus();
+        break;
+      }
+    }, true);
+    document.querySelector('.money-header-actions').addEventListener('click', (e) => {
+      if (!mobileHeader.matches || !e.target.closest('button')) return;
+      const details = e.currentTarget.closest('details');
+      details.open = false;
+      details.querySelector('summary')?.focus();
+    }, true);
+
     document.getElementById('tabStrip').addEventListener('click', (e) => {
-      const btn = e.target.closest('.tab-btn');
-      if (btn) this.switchTab(btn.dataset.tab);
+      const btn = e.target.closest('button[data-tab]');
+      if (!btn) return;
+      const tool = btn.closest('details');
+      if (mobileHeader.matches && tool?.open) {
+        tool.open = false;
+        tool.querySelector('summary')?.focus();
+      }
+      this.switchTab(btn.dataset.tab);
     });
 
     document.body.addEventListener('click', (e) => {
@@ -1335,8 +1370,15 @@ class MoneyTrackerApp {
 
   switchTab(tabId) {
     this.currentTab = tabId;
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.querySelector(`.tab-btn[data-tab="${tabId}"]`)?.classList.add('active');
+    document.querySelectorAll('#tabStrip button[data-tab]').forEach(b => {
+      const active = b.dataset.tab === tabId;
+      b.classList.toggle('active', active);
+      if (active) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
+    });
+    document.querySelector('.money-tools-trigger')?.classList.toggle(
+      'active', !!document.querySelector('.money-tool-links [aria-current="page"]')
+    );
     this.renderTabContent(tabId);
   }
 
@@ -1370,7 +1412,11 @@ class MoneyTrackerApp {
       if (tabId === 'debts') this.renderDebtsView();
       if (tabId === 'paycheck') this.calculatePaycheck();
       if (tabId === 'calendar') this.renderCalendarView();
-      if (tabId === 'forecaster') this.renderForecaster();
+      if (tabId === 'forecaster') {
+        ForecasterUI.mount(document.getElementById('moneyPlanner'),this);
+        this.renderForecaster();
+        document.getElementById('classicForecaster')?.addEventListener('toggle',()=>this.renderForecasterChart());
+      }
       if (tabId === 'apy') this.updateApySource();
     } catch (e) {
       console.error("Tab render error:", e);
@@ -1454,33 +1500,7 @@ class MoneyTrackerApp {
 
   renderDashboardView() {
     renderMoneyMonthly(this);
-    const hero = this.getSafeToSpend(7, this.safeToSpendMode);
-    const heroEl = document.getElementById('dashHero');
-    if (heroEl) {
-      const toneColor = { positive: 'var(--accent-positive)', pending: 'var(--accent-pending)', negative: 'var(--accent-negative)' }[hero.tone];
-      const toneBg = { positive: 'rgba(0,255,157,0.06)', pending: 'rgba(255,176,32,0.06)', negative: 'rgba(255,61,113,0.08)' }[hero.tone];
-      const toneBorder = { positive: 'rgba(0,255,157,0.25)', pending: 'rgba(255,176,32,0.3)', negative: 'rgba(255,61,113,0.35)' }[hero.tone];
-
-      heroEl.innerHTML = `
-        <div style="background:${toneBg}; border:1px solid ${toneBorder}; border-radius:var(--radius-lg); padding:1.25rem 1.5rem; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
-          <div>
-            <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
-              <div class="stat-label" style="font-size:0.7rem; letter-spacing:0.1em; margin:0;">SAFE TO SPEND · ${hero.daysLabel}</div>
-              <select data-ui-change="h2" style="background:transparent; border:1px solid ${toneBorder}; color:${toneColor}; font-size:0.65rem; padding:2px 6px; border-radius:4px; cursor:pointer; outline:none;">
-                <option value="paycheck" ${this.safeToSpendMode === 'paycheck' ? 'selected' : ''}>Till Paycheck</option>
-                <option value="7days" ${this.safeToSpendMode === '7days' ? 'selected' : ''}>7 Days</option>
-              </select>
-            </div>
-            <div class="mono" style="font-size:2.2rem; font-weight:800; color:${toneColor}; line-height:1; text-shadow:0 0 20px ${toneColor}44;">
-              $${hero.safe.toFixed(2)}
-            </div>
-            <div style="font-size:0.78rem; color:var(--text-muted); margin-top:0.4rem;">
-              $${hero.checking.toFixed(2)} available · $${hero.billsTotal.toFixed(2)} in upcoming bills
-            </div>
-          </div>
-          <button class="btn btn-sm" data-action="switchTab" data-tab="calendar">View Bills →</button>
-        </div>`;
-    }
+    this.renderPaydayPlan();
 
     const chk = this.getBalances('CHECKING');
     const sav = this.getBalances('SAVINGS');
@@ -1683,7 +1703,7 @@ class MoneyTrackerApp {
   <section class="view-container active">
     <div class="stat-header" id="checkingStats"></div>
     <div class="card" style="margin-bottom:1.5rem;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+      <div class="money-chart-heading" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
         <h3 style="font-size:1rem; font-weight:600;">Checking Balance History</h3>
         <div style="display:flex; gap:0.5rem; align-items:center;">
           <button class="btn btn-sm" data-action="renderCharts" title="Refresh charts">🔄</button>
@@ -1719,8 +1739,7 @@ class MoneyTrackerApp {
           <th data-sort="amount" style="width:120px;">Amount ${this.sortArrow('amount')}</th>
           <th class="hide-mobile" data-sort="balance" style="width:120px;">Balance ${this.sortArrow('balance')}</th>
           <th style="width:130px;">Status</th>
-          <th class="hide-mobile" style="width:60px;" title="Lock prevents auto-rules from overwriting">Lock</th>
-          <th style="width:90px;" title="Actions">Actions</th>
+          <th style="width:145px;" title="Actions">Actions</th>
         </tr></thead>
         <tbody id="checkingTableBody"></tbody>
       </table>
@@ -1770,7 +1789,7 @@ class MoneyTrackerApp {
       
       <!-- TREND CHART -->
       <div class="card" style="margin-bottom:1.5rem;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+        <div class="money-chart-heading" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
           <h3 style="font-size:1rem; font-weight:600;">Total Household Position Trend</h3>
           <div style="display:flex; gap:0.5rem; align-items:center;">
             <button class="btn btn-sm" data-action="renderCharts" title="Refresh charts">🔄</button>
@@ -1785,7 +1804,7 @@ class MoneyTrackerApp {
       </div>
 
       <!-- NEW BOTTOM GRID -->
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:1.5rem; align-items: start;">
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap:1.5rem; align-items: start;">
         
         <!-- COMPOSITION CARD -->
         <div class="card">
@@ -1806,7 +1825,7 @@ class MoneyTrackerApp {
     return `
       <section class="view-container active">
         <div class="stat-header" id="debtStats"></div>
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:1.5rem;">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap:1.5rem;">
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
               <h3 style="font-size:1rem; font-weight:600;">Your Debts</h3>
@@ -1833,7 +1852,7 @@ class MoneyTrackerApp {
     ).join('');
     return `
     <section class="view-container active">
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:1.5rem;">
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap:1.5rem;">
         <div class="card">
           <h3 style="font-size:1rem; font-weight:600; margin-bottom:1rem;">Income Details</h3>
           <div style="display:flex; flex-direction:column; gap:0.75rem;">
@@ -1917,10 +1936,13 @@ class MoneyTrackerApp {
   tplForecaster() {
     return `
     <section class="view-container active">
+      <section id="moneyPlanner" aria-label="Checking cash-flow planner"></section>
+      <details class="mp-details mp-classic" id="classicForecaster">
+        <summary>Classic monthly calculator &amp; saved scenarios</summary>
       <div class="card" style="margin-bottom:1.25rem;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
           <h3 style="font-size:1rem; font-weight:600;">Monthly Baseline</h3>
-          <button class="btn btn-sm" data-action="syncForecaster">🔄 Auto-Sync</button>
+          <button class="btn btn-sm" data-action="syncForecaster">Use upcoming 90 days</button>
         </div>
         <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:0.75rem;">
           <div><label class="stat-label">AVG INCOME</label>
@@ -1954,13 +1976,14 @@ class MoneyTrackerApp {
         </div>
         <canvas id="forecasterChart" height="220" style="width:100%; display:block; margin-top:0.5rem;"></canvas>
       </div>
+      </details>
     </section>`;
   }
 
   tplApy() {
     return `
       <section class="view-container active">
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:1.5rem;">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap:1.5rem;">
           <div class="card">
             <h3 style="font-size:1rem; font-weight:600; margin-bottom:1rem;">Simulation Parameters</h3>
             <div style="display:flex; flex-direction:column; gap:0.75rem;">
@@ -2017,10 +2040,8 @@ class MoneyTrackerApp {
     return '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
-  getPayoffDate(monthsFromNow) {
-    const d = new Date();
-    d.setMonth(d.getMonth() + (parseInt(monthsFromNow) || 0));
-    return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  formatPayoffDate(iso) {
+    return new Date(iso + 'T00:00:00Z').toLocaleDateString('en-US', {month:'long',year:'numeric',timeZone:'UTC'});
   }
 
   getLoanMonths(loan) {
@@ -2130,9 +2151,9 @@ class MoneyTrackerApp {
     const display = items.slice(0, limit);
     let html = display.map(t => this.buildCheckingRow(t)).join('');
     if (items.length === 0 && this.showLockedOnly) {
-      html = `<tr><td colspan="10" style="text-align:center; padding:2rem; color:var(--text-muted); font-size:0.85rem;">🔒 No locked transactions yet.<br><span style="font-size:0.75rem;">Click the 🔓 icon on any row to lock it, then use the 🔒 Locked filter to view them here.</span></td></tr>`;
+      html = `<tr><td colspan="9" style="text-align:center; padding:2rem; color:var(--text-muted); font-size:0.85rem;">🔒 No locked transactions yet.<br><span style="font-size:0.75rem;">Open Actions on any row to lock it, then use the 🔒 Locked filter to view them here.</span></td></tr>`;
     } else if (items.length > limit) {
-      html += `<tr><td colspan="10" style="text-align:center; padding:1rem; color:var(--text-muted); font-size:0.8rem;">Showing first ${limit} of ${items.length}. Use search to narrow.</td></tr>`;
+      html += `<tr><td colspan="9" style="text-align:center; padding:1rem; color:var(--text-muted); font-size:0.8rem;">Showing first ${limit} of ${items.length}. Use search to narrow.</td></tr>`;
     }
     tbody.innerHTML = html;
 
@@ -2159,31 +2180,41 @@ class MoneyTrackerApp {
       <td class="mono" style="color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'}">$${(parseFloat(t.amount) || 0).toFixed(2)}</td>
       <td class="mono" style="color:var(--text-muted)" title="Pending items don't have a posted balance">—</td>
       <td style="text-align:center;"><span class="badge badge-pending" title="This transaction has not cleared the bank yet.">PENDING</span></td>
-      <td></td>
-      <td style="text-align:center;">
-        <div style="display:flex; gap:8px; justify-content:center; align-items:center;">
-          <button class="btn btn-sm" data-action="clearPendingItem" data-tx-id="${this.escapeHtml(t.id)}" style="padding: 4px 10px; font-size: 14px; background:rgba(0,255,157,0.1); border-color:var(--accent-positive); color:var(--accent-positive);" title="Mark as Posted">✅</button>
-          <button class="btn btn-sm" data-action="hardDeletePending" data-tx-id="${this.escapeHtml(t.id)}" style="padding: 4px 10px; font-size: 14px; background:transparent; border:none; color:var(--accent-negative);" title="Delete permanently">✕</button>
-        </div>
-      </td>
+      <td>${this.buildCheckingActions(t)}</td>
     </tr>`;
     }
 
     const catOpts = CATEGORIES.map(c => `<option value="${c}" ${t.category === c ? 'selected' : ''}>${c}</option>`).join('');
     return `<tr data-tx-row="${this.escapeHtml(t.id)}">
-    <td><input type="checkbox" data-row-checkbox="${this.escapeHtml(t.id)}" ${this.selectedRows.has(t.id) ? 'checked' : ''}></td>
+    <td><input type="checkbox" aria-label="Select ${this.escapeHtml(t.nickname || t.description || 'transaction')}" data-row-checkbox="${this.escapeHtml(t.id)}" ${this.selectedRows.has(t.id) ? 'checked' : ''}></td>
     <td class="mono">${this.escapeHtml(t.date)}</td>
     <td>${dn}</td>
     <td title="Manually changing this will lock the row from auto-rules."><div class="cat-select-wrapper" style="--cat-bg:${colors.bg}; --cat-color:${colors.color}; --cat-border:${colors.border}; --cat-glow:${colors.glow};">
-      <select class="cat-select" data-tx-id="${this.escapeHtml(t.id)}">${catOpts}</select>
+      <select class="cat-select" aria-label="Category for ${this.escapeHtml(t.nickname || t.description || 'transaction')}" data-tx-id="${this.escapeHtml(t.id)}">${catOpts}</select>
     </div></td>
     <td><span style="font-size:0.75rem; color:var(--text-muted)">${flow}</span></td>
     <td class="mono" style="color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'}">$${(parseFloat(t.amount) || 0).toFixed(2)}</td>
     <td class="mono">$${(parseFloat(t.balance) || 0).toFixed(2)}</td>
     <td style="text-align:center;"><span class="badge badge-posted" title="Transaction has cleared.">${t.status || 'POSTED'}</span></td>
-    <td style="cursor:pointer; text-align:center; font-size:1.2rem;" data-toggle-lock="${this.escapeHtml(t.id)}" title="${t.locked ? 'Unlock to allow auto-rules to update this row' : 'Lock to prevent auto-rules from overwriting your manual changes'}">${t.locked ? '🔒' : '🔓'}</td>
-    <td style="cursor:pointer; text-align:center; color:var(--text-muted); font-size:1.2rem;" data-action="softDeleteTransaction" data-tx-id="${this.escapeHtml(t.id)}" title="Move to Trash">🗑</td>
+    <td>${this.buildCheckingActions(t)}</td>
   </tr>`;
+  }
+
+  buildCheckingActions(t) {
+    const id = this.escapeHtml(t.id);
+    const label = this.escapeHtml(t.nickname || t.description || 'transaction');
+    const pending = t.status === 'pending';
+    const lockLabel = t.locked ? 'Unlock auto-rules' : 'Lock from auto-rules';
+    return `<details class="checking-actions">
+      <summary class="btn btn-sm" aria-label="Actions for ${label}">Actions${pending ? '' : ` <span class="checking-lock-indicator" ${t.locked ? '' : 'hidden'} title="Locked from auto-rules" aria-hidden="true">🔒</span>`}</summary>
+      <div class="checking-actions-list">
+        ${pending
+          ? `<button class="btn btn-sm" type="button" data-action="clearPendingItem" data-tx-id="${id}">Mark as posted</button>
+             <button class="btn btn-sm" type="button" data-action="hardDeletePending" data-tx-id="${id}">Delete permanently</button>`
+          : `<button class="btn btn-sm" type="button" data-toggle-lock="${id}">${lockLabel}</button>
+             <button class="btn btn-sm" type="button" data-action="softDeleteTransaction" data-tx-id="${id}">Move to Trash</button>`}
+      </div>
+    </details>`;
   }
 
   renderSavingsView() {
@@ -2344,63 +2375,118 @@ class MoneyTrackerApp {
     }
   }
 
-  getSafeToSpend(days = 7, mode = '7days') {
-    const checking = this.getBalances('CHECKING').available;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    let horizon = new Date(today);
-    let daysLabel = 'NEXT 7 DAYS';
-
-    if (mode === 'paycheck') {
-      // Find the next estimated income transaction
-      const nextPaycheck = this.state.transactions
-        .filter(t => 
-          t.status === 'estimated' && 
-          t.amount > 0 && 
-          (t.category === 'Income' || t.flow === 'Income') &&
-          new Date(t.date + 'T00:00:00') >= today
-        )
-        .sort((a, b) => new Date(a.date) - new Date(b.date))[0];
-
-      if (nextPaycheck) {
-        horizon = new Date(nextPaycheck.date + 'T00:00:00');
-        const diffTime = Math.abs(horizon - today);
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        daysLabel = diffDays === 0 ? 'TILL PAYCHECK (TODAY)' : `TILL PAYCHECK (${diffDays} DAYS)`;
-      } else {
-        // Fallback if no paycheck is found
-        horizon.setDate(today.getDate() + 7);
-        daysLabel = 'NEXT 7 DAYS (NO PAYCHECK FOUND)';
-      }
-    } else {
-      // Standard 7-day mode
-      horizon.setDate(today.getDate() + days);
-    }
-
-    let billsTotal = 0;
-    this.state.transactions.forEach(t => {
-      if (t.status !== 'estimated' || t.deletedAt || t.amount >= 0) return;
-      const d = new Date(t.date + 'T00:00:00');
-      // Include bills up to and including the paycheck date
-      if (d >= today && d <= horizon) billsTotal += Math.abs(t.amount);
+  getPaydayPlan(mode = 'paycheck', now = new Date()) {
+    if (typeof MoneyPlan === 'undefined') return null;
+    const M = MoneyPlan;
+    const startDate = M.localDate(now);
+    const dateAt = (offset) => M.addDays(startDate, offset);
+    const searchEnd = dateAt(90);
+    const events = M.buildEvents(this.state, { account: 'CHECKING', startDate, endDate: searchEnd });
+    const paycheck = events.filter(event => event.cents > 0 && event.kind === 'income'
+      && event.source === 'recurring' && event.isPaycheck)
+      .sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+    const endDate = mode === 'paycheck' && paycheck ? paycheck.date : dateAt(6);
+    // Assume debits clear before any income, including same-day pay. Never fund today's
+    // discretionary spending from estimated deposits or unconfirmed pending credits.
+    const debits = events.filter(event => event.date <= endDate && event.cents < 0);
+    const totals = { pendingCents: 0, billsCents: 0, transferCents: 0 };
+    debits.forEach(event => {
+      const key = event.source === 'pending' || event.certainty === 'pending' ? 'pendingCents'
+        : event.kind === 'transfer' ? 'transferCents' : 'billsCents';
+      totals[key] -= event.cents;
     });
+    const openingCents = M.toCents(this.getBalances('CHECKING').ledger);
+    if (!Number.isSafeInteger(openingCents)) return null;
+    const lastPosted = this.getOrderedLedger('CHECKING').filter(row => moneyDate(row.date)).at(-1);
+    const bufferCents = Number.isSafeInteger(this.state.planningBufferCents) && this.state.planningBufferCents >= 0
+      ? this.state.planningBufferCents : 10000;
+    const { lowCents } = M.simulate({ startDate, endDate, openingCents, bufferCents, events: debits, scenarioEvents: [] });
+    return { ...totals, openingCents, bufferCents, paycheck, endDate, startDate,
+      lastPostedDate: lastPosted?.date ?? null,
+      lastImportDate: Number.isFinite(Date.parse(this.state.lastImportDate)) ? this.state.lastImportDate : null,
+      hasStartingBalance: !!lastPosted || openingCents !== 0 || !!this.state.accounts?.CHECKING?.baselineSet,
+      roomCents: lowCents - bufferCents };
+  }
 
-    // Include pending expenses (if any exist) in the calculation
-    const pendingExpenses = this.state.pendingItems
-      .filter(p => p.amount < 0)
-      .reduce((sum, p) => sum + Math.abs(p.amount), 0);
+  renderPaydayPlan({ keepBuffer = false } = {}) {
+    const el = document.getElementById('dashHero');
+    if (!el) return;
+    const plan = this.getPaydayPlan(this.safeToSpendMode);
+    if (!plan) {
+      el.innerHTML = '<p class="card">Payday Plan is unavailable. Reload to try again.</p>';
+      return;
+    }
+    const money = (cents) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format((cents || 0) / 100);
+    const date = (iso) => new Date(iso.includes('T') ? iso : iso + 'T12:00:00')
+      .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const tillPay = this.safeToSpendMode === 'paycheck' && plan.paycheck;
+    const showDetails = !!el.querySelector('#paydayDetails')?.open;
+    const heading = tillPay ? 'Before the next expected paycheck' : 'Over the next 7 calendar days';
+    const tone = plan.roomCents < 0 ? 'shortfall' : 'available';
+    el.innerHTML = `
+      <section class="card payday-plan" aria-labelledby="paydayTitle">
+        <header class="payday-plan-head">
+          <div><h2 id="paydayTitle">Payday Plan</h2><p>Checking only · Through ${date(plan.endDate)}</p></div>
+          <div><label for="paydayMode">Plan through</label>
+            <select id="paydayMode" data-ui-change="h2">
+              <option value="paycheck" ${this.safeToSpendMode === 'paycheck' ? 'selected' : ''}>Next expected paycheck</option>
+              <option value="7days" ${this.safeToSpendMode === '7days' ? 'selected' : ''}>Next 7 days</option>
+            </select>
+          </div>
+        </header>
+        <p class="payday-plan-label">${heading}</p>
+        <div class="payday-plan-result" role="status">
+          ${plan.hasStartingBalance ? `<strong class="mono payday-${tone}">${money(Math.abs(plan.roomCents))}</strong>
+            <span>${plan.roomCents < 0 ? 'short of your buffer' : 'room to spend after your buffer'}</span>`
+            : '<strong>Starting balance needed</strong><span>Import your Checking CSV or set a starting balance in Checking.</span>'}
+        </div>
+        <p>${plan.paycheck
+          ? `Next expected paycheck: <strong>${date(plan.paycheck.date)} · ${money(plan.paycheck.cents)}</strong>. Estimated, not guaranteed.`
+          : 'No Checking paycheck is scheduled in the next 90 days.' + (this.safeToSpendMode === 'paycheck' ? ' Showing 7 days instead.' : '')}</p>
+        <form class="payday-buffer" data-payday-buffer>
+          <label for="paydayBuffer">Keep this amount in Checking</label>
+          <div><input id="paydayBuffer" type="number" min="0" max="999999999" step="0.01" required inputmode="decimal"
+            aria-describedby="paydayBufferHelp" value="${(plan.bufferCents / 100).toFixed(2)}">
+            <button class="btn btn-sm" type="submit">Save buffer</button>
+          </div>
+          <small id="paydayBufferHelp">Your buffer is saved for this profile.</small>
+        </form>
+        <details id="paydayDetails" ${showDetails ? 'open' : ''}>
+          <summary>How it’s calculated</summary>
+          <dl>
+            <div><dt>${plan.lastPostedDate ? 'Last posted Checking balance · ' + date(plan.lastPostedDate) : 'Checking starting balance'}</dt>
+              <dd>${plan.hasStartingBalance ? money(plan.openingCents) : 'Not set'}</dd></div>
+            <div><dt>Pending Checking charges</dt><dd>${money(-plan.pendingCents)}</dd></div>
+            <div><dt>Scheduled Checking bills</dt><dd>${money(-plan.billsCents)}</dd></div>
+            <div><dt>Scheduled transfers out of Checking</dt><dd>${money(-plan.transferCents)}</dd></div>
+            <div><dt>Your buffer</dt><dd>${money(-plan.bufferCents)}</dd></div>
+          </dl>
+          <p>Last CSV import (any account): ${plan.lastImportDate ? date(plan.lastImportDate) : 'Not recorded'}. This is a ledger estimate, not a live bank balance. Bills on payday count before the check; future deposits aren’t counted as spending money.</p>
+        </details>
+        <button class="btn btn-sm" data-action="switchTab" data-tab="calendar">View bills in Calendar</button>
+      </section>`;
+    if (keepBuffer) el.querySelector('#paydayBuffer').focus();
+  }
 
-    const safe = checking - billsTotal;
-    let tone = 'positive';
-    if (safe < 0) tone = 'negative';
-    else if (safe < 100) tone = 'pending';
-    
-    return { safe, checking, billsTotal, tone, daysLabel };
+  savePaydayBuffer(form) {
+    const input = form.querySelector('#paydayBuffer');
+    if (!input || !input.checkValidity()) return;
+    const cents = Math.round(Number(input.value) * 100);
+    if (!Number.isSafeInteger(cents) || cents < 0 || cents > 99999999900) return;
+    const prior = this.state.planningBufferCents;
+    this.state.planningBufferCents = cents;
+    if (!this._flushState()) {
+      this.state.planningBufferCents = prior;
+      return;
+    }
+    this.renderPaydayPlan({ keepBuffer: true });
+    this.showToast('Checking buffer saved');
   }
 
   updateSafeToSpendMode(val) {
-    this.safeToSpendMode = val;
-    this.renderDashboardView();
+    this.safeToSpendMode = val === '7days' ? '7days' : 'paycheck';
+    this.renderPaydayPlan();
+    document.getElementById('paydayMode')?.focus();
   }
 
   getOrderedLedger(accountKey) {
@@ -2540,7 +2626,9 @@ class MoneyTrackerApp {
     if (row) {
       const lc = row.querySelector('[data-toggle-lock]');
       if (lc) {
-        lc.innerText = tx.locked ? '🔒' : '🔓';
+        lc.innerText = tx.locked ? 'Unlock auto-rules' : 'Lock from auto-rules';
+        const indicator = row.querySelector('.checking-lock-indicator');
+        if (indicator) indicator.hidden = !tx.locked;
         lc.title = tx.locked
           ? 'Unlock to allow auto-rules to update this row'
           : 'Lock to prevent auto-rules from overwriting your manual changes';
@@ -2688,6 +2776,7 @@ class MoneyTrackerApp {
         }
       }
     }
+    this.recalculateLoanBalances({ persist:false });
   }
 
   /* ============================================================
@@ -3321,18 +3410,15 @@ class MoneyTrackerApp {
 
     const bal = parseFloat(loan.balance) || 0;
     const rate = parseFloat(loan.rate) || 0;
-    const escrow = parseFloat(loan.escrow) || 0;
-
     const totalMonths = this.getLoanMonths(loan);
 
-    const monthlyInterest = bal * (rate / 100 / 12);
     const autoPI = this.calculatePI(bal, rate, totalMonths);
     const storedPI = this.getLoanPI(loan);
 
     let pi;
     if (this._piManual) {
       pi = parseFloat(document.getElementById('simMinPayment')?.value) || 0;
-    } else if (storedPI > 0 && storedPI > monthlyInterest) {
+    } else if (storedPI > 0) {
       pi = storedPI;
     } else {
       pi = autoPI;
@@ -3342,45 +3428,43 @@ class MoneyTrackerApp {
     if (piEl && !this._piManual) piEl.value = pi.toFixed(2);
 
     const extra = parseFloat(document.getElementById('simExtraPayment')?.value) || 0;
-    const totalMonthly = pi + extra;
-
     const resEl = document.getElementById('loanSimResults');
     if (!resEl) return;
-
-    if (totalMonthly <= monthlyInterest || pi <= 0) {
-      resEl.innerHTML = `
-        <div style="background:rgba(255,61,113,0.08); border:1px solid rgba(255,61,113,0.3); padding:1rem; border-radius:var(--radius-sm); margin-top:1rem;">
-          <div class="stat-label" style="color:var(--red);">⚠ Payment too low to cover interest</div>
-          <div style="font-size:0.85rem; color:var(--text); margin-top:0.4rem;">
-            Your P&amp;I of <span class="mono">$${pi.toFixed(2)}</span> is less than the monthly interest
-            of <span class="mono">$${monthlyInterest.toFixed(2)}</span>, so the loan would never pay off.
-          </div>
-          <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.5rem;">
-            The P&amp;I should be about
-            <span class="mono" style="color:var(--accent-primary); font-weight:600;">$${autoPI.toFixed(2)}</span>.
-            Click <strong>Auto</strong> above to use that value.
-          </div>
-        </div>`;
+    let comparison;
+    try {
+      comparison = MoneyDebt.compare({
+        balanceCents: Math.round(bal * 100), apr: rate,
+        requiredCents: Math.round(pi * 100), extraCents: Math.round(extra * 100)
+      });
+    } catch (error) {
+      resEl.textContent = error.message;
       this.renderDebtChart([], []);
       return;
     }
-
-    const result = this.calculatePayoff(bal, rate, pi, extra);
-    const baseline = this.calculatePayoff(bal, rate, pi, 0);
-    const interestSaved = Math.max(0, baseline.totalInterest - result.totalInterest);
-    const monthsSaved = Math.max(0, baseline.months - result.months);
+    const {plan, baseline, monthsSaved} = comparison;
+    if (plan.status !== 'paid_off') {
+      const message = {
+        negative_amortization: 'This payment does not cover modelled monthly interest. The balance grows.',
+        interest_only: 'This payment does not reduce the principal.',
+        cap: 'This payment does not pay off the balance within the 100-year model limit.'
+      }[plan.status];
+      resEl.textContent = message;
+      this.renderDebtChart([], []);
+      return;
+    }
+    const result = {...plan,totalInterest:plan.interestCents/100};
+    const interestSaved = comparison.interestSavedCents === null ? null : comparison.interestSavedCents / 100;
 
     const yr = Math.floor(result.months / 12);
     const mo = result.months % 12;
     const monthsLabel = yr > 0 ? `${yr} yr${yr !== 1 ? 's' : ''}, ${mo} mo` : `${mo} mo`;
-    const payoffDate = this.getPayoffDate(result.months);
+    const payoffDate = this.formatPayoffDate(result.payoffDate);
 
-    const yrBaseline = Math.floor(baseline.months / 12);
-    const moBaseline = baseline.months % 12;
-    const baselinePayoffDate = this.getPayoffDate(baseline.months);
-
-    const interestMonth1 = monthlyInterest;
-    const principalMonth1 = Math.max(0, pi - interestMonth1);
+    const baselinePayoffDate = baseline.months === null ? '' : this.formatPayoffDate(baseline.payoffDate);
+    const monthOne = plan.schedule[1];
+    const interestMonth1 = (monthOne?.interestCents || 0) / 100;
+    const principalMonth1 = (monthOne?.principalCents || 0) / 100;
+    const paymentMonth1 = (monthOne?.paymentCents || 0) / 100;
 
     const totalPaid = bal + result.totalInterest;
     const interestRatio = bal > 0 ? (result.totalInterest / bal) * 100 : 0;
@@ -3395,10 +3479,10 @@ class MoneyTrackerApp {
       </div>
 
       <div style="margin-top:1rem; background:var(--bg-base); border:1px solid var(--border-subtle); border-radius:var(--radius-sm); padding:0.9rem 1rem;">
-        <div class="stat-label" style="font-size:0.65rem; margin-bottom:0.6rem;">MONTH 1 BREAKDOWN</div>
+        <div class="stat-label" style="font-size:0.65rem; margin-bottom:0.6rem;">MONTH 1 BREAKDOWN · PRINCIPAL &amp; INTEREST ONLY</div>
         <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
           <span style="color:var(--text-muted);">Your payment</span>
-          <span class="mono" style="font-weight:600;">$${(pi + extra).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          <span class="mono" style="font-weight:600;">$${paymentMonth1.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
         </div>
         <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
           <span style="color:var(--text-muted);">├─ Goes to interest</span>
@@ -3406,7 +3490,7 @@ class MoneyTrackerApp {
         </div>
         <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
           <span style="color:var(--text-muted);">└─ Goes to principal</span>
-          <span class="mono" style="color:var(--accent-positive);">$${(principalMonth1 + extra).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          <span class="mono" style="color:var(--accent-positive);">$${principalMonth1.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
         </div>
       </div>
 
@@ -3426,7 +3510,7 @@ class MoneyTrackerApp {
         </div>
       </div>
 
-      ${hasExtra ? `
+      ${hasExtra && interestSaved !== null ? `
       <div style="margin-top:0.75rem; background:rgba(0,255,157,0.06); border:1px solid rgba(0,255,157,0.25); border-radius:var(--radius-sm); padding:0.9rem 1rem;">
         <div class="stat-label" style="font-size:0.65rem; margin-bottom:0.6rem; color:var(--accent-positive);">✓ WITH $${extra.toFixed(2)} EXTRA / MO</div>
         <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
@@ -3441,13 +3525,15 @@ class MoneyTrackerApp {
           <span style="color:var(--text-muted);">Interest saved</span>
           <span class="mono" style="color:var(--accent-positive); font-weight:700;">$${interestSaved.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
         </div>
-      </div>` : `
+      </div>` : hasExtra ? `<p>The required payment alone does not produce a payoff date in this estimate, so savings cannot be calculated.</p>` : `
       <div style="margin-top:0.75rem; background:var(--bg-base); border:1px dashed var(--border-subtle); border-radius:var(--radius-sm); padding:0.75rem 1rem; font-size:0.8rem; color:var(--text-muted); text-align:center;">
         💡 Try entering an <strong>Extra Payment</strong> above to see how much time and interest you can save.
       </div>`}
     `;
 
-    this.renderDebtChart(result.schedule, baseline.schedule);
+    resEl.insertAdjacentHTML('beforeend', '<p class="stat-label">Fixed-rate estimate with monthly interest. Excludes escrow, fees, and changes to rates or minimum payments.</p>');
+    const chartRows = rows => rows.map(r => ({month:r.month,balance:r.balanceCents/100}));
+    this.renderDebtChart(chartRows(result.schedule), baseline.status === 'paid_off' ? chartRows(baseline.schedule) : []);
   }
 
   onSimLoanChange() {
@@ -3479,27 +3565,6 @@ class MoneyTrackerApp {
   markPIManual() {
     this._piManual = true;
     this.debouncedDebtSim();
-  }
-
-  calculatePayoff(principal, annualRate, minPayment, extraPayment) {
-    let balance = principal;
-    const monthlyRate = (annualRate / 100) / 12;
-    const totalPay = minPayment + extraPayment;
-    let totalInterest = 0, months = 0;
-    const schedule = [{ month: 0, balance: principal }];
-    if (totalPay <= 0 || totalPay <= balance * monthlyRate) {
-      return { months: 999, totalInterest: 999999, schedule: [] };
-    }
-    while (balance > 0 && months < 1200) {
-      const interest = balance * monthlyRate;
-      let principalPaid = totalPay - interest;
-      if (principalPaid > balance) principalPaid = balance;
-      balance -= principalPaid;
-      totalInterest += interest;
-      months++;
-      schedule.push({ month: months, balance: Math.max(0, balance) });
-    }
-    return { months, totalInterest, schedule };
   }
 
   renderDebtChart(schedule, baselineSchedule) {
@@ -3814,7 +3879,7 @@ class MoneyTrackerApp {
     this.showToast('Loan deleted');
   }
 
-  recalculateLoanBalances() {
+  recalculateLoanBalances({ persist = true } = {}) {
     if (!this.state.loans || !this.state.loans.length) return;
     this.state.loans.forEach(loan => {
       let filters = loan.paymentFilter;
@@ -3827,7 +3892,7 @@ class MoneyTrackerApp {
 
       const asOf = loan.balanceAsOf || new Date().toISOString().split('T')[0];
       const payments = this.state.transactions.filter(t => {
-        if (t.deletedAt || t.status === 'estimated' || t.amount >= 0 || !t.description) return false;
+        if (t.deletedAt || t.status === 'estimated' || t.transferId || t.amount >= 0 || !t.description) return false;
         if (t.date <= asOf) return false;
         const desc = t.description.toUpperCase();
         return filters.some(f => desc.includes(f.toUpperCase()));
@@ -3838,18 +3903,19 @@ class MoneyTrackerApp {
       if (payments.length > 0) {
         payments.sort((a, b) => new Date(a.date) - new Date(b.date));
         const mr = ((parseFloat(loan.rate) || 0) / 100) / 12;
+        const escrow = Math.max(0, parseFloat(loan.escrow) || 0);
         payments.forEach(p => {
-          const amt = Math.abs(parseFloat(p.amount) || 0);
+          const amt = Math.max(0, Math.abs(parseFloat(p.amount) || 0) - escrow);
           const interest = bal * mr;
           let principal = amt - interest;
           if (principal < 0) principal = 0;
-          bal -= principal;
+          bal = Math.round((bal - principal) * 100) / 100;
           if (bal < 0) bal = 0;
         });
       }
       loan.balance = bal;
     });
-    this.saveState();
+    if (persist) this.saveState();
   }
 
   calculatePaycheck() {
@@ -4116,30 +4182,16 @@ class MoneyTrackerApp {
   }
 
   syncForecaster() {
-    const estimated = this.state.transactions.filter(t => t.status === 'estimated');
-
-    const groups = new Map();
-    estimated.forEach(t => {
-      const gid = t.groupId || ('solo_' + t.id);
-      if (!groups.has(gid)) groups.set(gid, t);
-    });
-
-    let inc = 0, fix = 0;
-    groups.forEach(t => {
-      const abs = Math.abs(parseFloat(t.amount) || 0);
-      const cfg = t.ruleConfig || { interval: 1, freq: 'months' };
-      const int = Math.max(1, cfg.interval || 1);
-      let monthly = 0;
-      if (cfg.freq === 'days') monthly = (abs / int) * (365 / 12);
-      else if (cfg.freq === 'weeks') monthly = (abs / int) * (52 / 12);
-      else if (cfg.freq === 'months') monthly = abs / int;
-      else if (cfg.freq === 'years') monthly = abs / (12 * int);
-      else monthly = abs;
-
-      const isIncome = t.amount > 0 || t.category === 'Income' || t.flow === 'Income';
-      if (isIncome) inc += monthly;
-      else fix += monthly;
-    });
+    const now=new Date();
+    const ymd=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+    const end=new Date(now.getFullYear(),now.getMonth(),now.getDate()+89);
+    const events=MoneyPlan.buildEvents(this.state,{account:'CHECKING',startDate:ymd(now),endDate:ymd(end)})
+      .filter(t=>t.source==='recurring'&&t.kind!=='transfer');
+    let inc=0,fix=0;const months=90/(365.2425/12);
+    for(const event of events){
+      if(event.cents>0&&event.kind==='income')inc+=event.cents/100/months;
+      else if(event.cents<0)fix+=-event.cents/100/months;
+    }
 
     const incEl = document.getElementById('fcAvgIncome');
     const fixEl = document.getElementById('fcAvgFixed');
@@ -4154,7 +4206,7 @@ class MoneyTrackerApp {
     const needsOverwrite = (currentInc > 0 && currentInc !== calcInc) || (currentFix > 0 && currentFix !== calcFix);
 
     if (needsOverwrite) {
-      if (!confirm("This will overwrite your currently entered Income and Fixed Expenses with the calculated averages from your recurring items.\n\nDo you want to proceed?")) {
+      if (!confirm("This will overwrite your currently entered Income and Fixed Expenses with the averages for scheduled Checking transactions in the next 90 days, excluding transfers.\n\nDo you want to proceed?")) {
         return; // User clicked Cancel, abort the sync
       }
     }
@@ -4163,7 +4215,7 @@ class MoneyTrackerApp {
     if (fixEl) fixEl.value = fix.toFixed(2);
 
     this.renderForecaster();
-    this.showToast(`Synced ${groups.size} recurring group${groups.size !== 1 ? 's' : ''}`);
+    this.showToast('Monthly averages updated from '+events.length+' upcoming scheduled entries.');
   }
 
   _formatScenarioFreq(freq) {
@@ -4264,25 +4316,15 @@ class MoneyTrackerApp {
   }
 
   renderAPY() {
-    const gv = id => parseFloat(document.getElementById(id)?.value) || 0;
-    const principal = gv('apyPrincipal');
-    const rate = gv('apyRate') / 100;
-    const monthly = gv('apyMonthly');
-    const withdrawal = gv('apyWithdrawal');
-    const years = parseInt(document.getElementById('apyYears')?.value) || 5;
-
-    let total = principal;
+    const gv = id => {
+      const value = Number(document.getElementById(id)?.value);
+      return Number.isFinite(value) ? Math.max(0, value) : 0;
+    };
+    const years = Math.min(30, Math.max(1, parseInt(document.getElementById('apyYears')?.value, 10) || 5));
     const months = years * 12;
-    const mr = rate / 12;
-    const balances = [total];
-    for (let i = 0; i < months; i++) {
-      total = (total + monthly - withdrawal) * (1 + mr);
-      if (total < 0) total = 0;
-      balances.push(total);
-    }
-    const deposits = principal + (monthly * months);
-    const withdrawals = withdrawal * months;
-    const interest = total - deposits + withdrawals;
+    const {total, balances, interest, withdrawals} = MoneyDebt.projectSavings({
+      principal:gv('apyPrincipal'), apy:gv('apyRate'), monthly:gv('apyMonthly'), withdrawal:gv('apyWithdrawal'), months
+    });
 
     const sum = document.getElementById('apySummary');
     if (sum) sum.innerHTML = `
@@ -4291,7 +4333,8 @@ class MoneyTrackerApp {
           <div class="stat-value mono" style="color:var(--accent-positive); font-size:1.3rem;">$${total.toFixed(2)}</div></div>
         <div><div class="stat-label">TOTAL INTEREST EARNED</div>
           <div class="stat-value mono" style="color:var(--accent-primary); font-size:1.3rem;">$${interest.toFixed(2)}</div></div>
-      </div>`;
+      </div>
+      ${withdrawals < gv('apyWithdrawal') * months - 0.005 ? `<p>Withdrew only $${withdrawals.toFixed(2)} of the requested $${(gv('apyWithdrawal') * months).toFixed(2)} because funds ran out.</p>` : ''}`;
 
     const canvas = document.getElementById('apyChart');
     if (!canvas) return;
@@ -5138,9 +5181,9 @@ class MoneyTrackerApp {
     this.moneyImportPlan = null;
     this.openModal(`
       <div class="modal-overlay active">
-        <div class="modal">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="statementImportTitle">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-            <h2 style="font-size:1.2rem; font-weight:700;">Import Bank CSV</h2>
+            <h2 id="statementImportTitle" style="font-size:1.2rem; font-weight:700;">Import Bank CSV</h2>
             <button class="btn btn-sm" data-action="closeModal">Close</button>
           </div>
           <div style="border:2px dashed var(--border-glow); padding:2rem; text-align:center; border-radius:var(--radius-md); cursor:pointer;" data-action="triggerCsvUpload">
@@ -5155,7 +5198,7 @@ class MoneyTrackerApp {
           <div id="moneyImportReview" style="margin-top:1rem;" hidden></div>
           <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1.5rem;">
             <button class="btn" data-action="closeModal">Cancel</button>
-            <button class="btn btn-primary" id="commitImportBtn" data-action="commitImport" disabled>Review &amp; import</button>
+            <button class="btn btn-primary" id="commitImportBtn" data-action="commitImport" disabled>Review statement</button>
           </div>
         </div>
       </div>`);
@@ -5171,7 +5214,7 @@ class MoneyTrackerApp {
     const panel=document.getElementById('moneyImportReview');
     if(panel){panel.replaceChildren();panel.hidden=true;}
     const button=document.getElementById('commitImportBtn');
-    if(button)button.textContent='Review & import';
+    if(button)button.textContent='Review statement';
   }
 
   handleCSVSelect(evt) {
@@ -5208,10 +5251,41 @@ class MoneyTrackerApp {
     };
     const render=()=>{
       panel.replaceChildren();
-      const heading=node(panel,'h3','Check possible duplicates');
+      const heading=node(panel,'h3','Review statement import');
       heading.tabIndex=-1;
       node(panel,'p',plan.additions.length+' new · '+plan.duplicate+' exact matches · '+plan.review.length+' to review');
-      node(panel,'p','These rows match by date, description and amount but don’t have enough bank details to tell them apart. Check a row only if you know it is a separate transaction. Unchecked rows will not be added.');
+      const details=node(panel,'p','Exact matches won’t be imported again. '+plan.skipped+' invalid or unsupported rows skipped. Nothing has been saved yet.');
+      details.className='money-import-detail';
+      const movement=node(panel,'p','');
+      movement.dataset.importMovement='';
+      movement.setAttribute('role','status');
+      movement.className='money-import-movement';
+      const movementNote=node(panel,'p','Net movement is the total of selected transactions, not your new account balance. Balances reported by the bank may change the final balance.');
+      movementNote.className='money-import-detail';
+      if(plan.additions.length){
+        const newRows=node(panel,'details');
+        newRows.className='money-import-detail';
+        node(newRows,'summary','See new transactions ('+plan.additions.length+')');
+        const list=node(newRows,'ul');
+        let shown=0;
+        const more=node(newRows,'button','Show 30 more');
+        more.className='btn btn-sm';more.type='button';
+        const reveal=()=>{
+          for(const t of plan.additions.slice(shown,shown+pageSize)){
+            node(list,'li',t.date+' · '+t.description+' · '+moneyUSD.format(t.amount)+' · '+
+              (t.account==='SAVINGS'?'Savings':'Checking'));
+          }
+          shown+=pageSize;
+          more.hidden=shown>=plan.additions.length;
+        };
+        more.addEventListener('click',reveal);
+        reveal();
+      }
+      if(plan.review.length){
+        node(panel,'h4','Check possible duplicates');
+        const tip=node(panel,'p','Check a row only if you know it is a separate transaction. Unchecked rows will not be added.');
+        tip.className='money-import-detail';
+      }
       const from=plan.page*pageSize;
       plan.review.slice(from,from+pageSize).forEach((t,index)=>{
         const i=from+index;
@@ -5229,7 +5303,7 @@ class MoneyTrackerApp {
       if(pageCount>1){
         const next=(text,move,disabled)=>{
           const nav=node(panel,'button',text);nav.type='button';nav.className='btn btn-sm';nav.disabled=disabled;
-          nav.addEventListener('click',()=>{plan.page+=move;render();panel.querySelector('h3')?.focus();});
+          nav.addEventListener('click',()=>{plan.page+=move;render();updateLabel();panel.querySelector('h3')?.focus();});
         };
         next('Previous',-1,plan.page===0);
         node(panel,'span',' Page '+(plan.page+1)+' of '+pageCount+' ');
@@ -5239,6 +5313,11 @@ class MoneyTrackerApp {
     const updateLabel=()=>{
       const count=plan.additions.length+plan.keep.size;
       button.textContent=count?'Import '+count+' selected':'Finish without adding';
+      const totals={CHECKING:0,SAVINGS:0};
+      for(const t of plan.additions)totals[t.account]+=Math.round(t.amount*100);
+      for(const i of plan.keep){const t=plan.review[i];totals[t.account]+=Math.round(t.amount*100);}
+      panel.querySelector('[data-import-movement]').textContent='Net movement: Checking '+moneyUSD.format(totals.CHECKING/100)+
+        ' · Savings '+moneyUSD.format(totals.SAVINGS/100);
     };
     render();
     updateLabel();
@@ -5272,11 +5351,9 @@ class MoneyTrackerApp {
         }
         if(!unchanged())return;
         plan={...planMoneyCsvImport(original.transactions,files),keep:new Set(),page:0,original};
-        if(plan.review.length){
-          this.moneyImportPlan=plan;
-          this.showMoneyImportReview(plan,pendingBtn);
-          return;
-        }
+        this.moneyImportPlan=plan;
+        this.showMoneyImportReview(plan,pendingBtn);
+        return;
       }
       if(!unchanged() || plan.original!==original)return;
       const selected=plan.additions.concat(plan.review.filter((_,i)=>plan.keep.has(i)))
@@ -5302,16 +5379,27 @@ class MoneyTrackerApp {
       }
       this.clearMoneyImportReview();
       if(count){
-        this.recalculateBalances();this.applyCustomRules();
+        this.recalculateBalances();this.applyCustomRules();this.recalculateLoanBalances();
         this.state.lastImportDate=new Date().toISOString();
         this._flushState();
-        this.closeModal(true);this.renderTabContent(this.currentTab);
-        if(checking)setTimeout(()=>{if(this.state===original&&!document.querySelector('.modal-overlay.active')) this.openReconcileModal();},500);
+        this.renderTabContent(this.currentTab);
       }
       const notAdded=plan.review.length-plan.keep.size;
       const message=count+' added · '+plan.duplicate+' exact matches · '+(plan.skipped+notAdded)+' skipped';
-      this.showToast(message);
-      if(!count)document.getElementById('importPreview')?.append(Object.assign(document.createElement('p'),{textContent:message}));
+      this.stagedFiles=[];
+      this.openModal(`
+        <div class="modal-overlay active">
+          <div class="modal" role="dialog" aria-modal="true" aria-labelledby="statementImportDoneTitle">
+            <h2 id="statementImportDoneTitle" tabindex="-1">${count?'Statement imported':'No transactions added'}</h2>
+            <p class="money-import-detail">${message}</p>
+            ${checking?'<p class="money-import-detail">Want to compare Money Tracker with your bank’s available Checking balance? You can reconcile now or do it later.</p>':''}
+            <div style="display:flex;justify-content:flex-end;flex-wrap:wrap;gap:.5rem;margin-top:1rem;">
+              ${checking?'<button class="btn" data-action="openReconcileModal">Reconcile Checking</button>':''}
+              <button class="btn btn-primary" data-action="closeModal">Done</button>
+            </div>
+          </div>
+        </div>`);
+      document.getElementById('statementImportDoneTitle')?.focus();
     }catch(error){this.showToast(error.message);}
     finally{this.moneyImportBusy=false;pendingBtn.disabled=!this.stagedFiles.length;}
   }
@@ -5700,6 +5788,7 @@ class MoneyTrackerApp {
 
     if (!this.state.accounts[acc]) this.state.accounts[acc] = {};
     this.state.accounts[acc].verifiedBalance = val;
+    this.state.accounts[acc].baselineSet = true;
 
     this.recalculateBalances();
     this.saveState();
@@ -6810,6 +6899,12 @@ for (const [type, handlers] of Object.entries(moneyUiHandlers)) {
     if (el && Object.hasOwn(handlers, el.getAttribute(attr))) handlers[el.getAttribute(attr)].call(el, event);
   }, true);
 }
+
+document.addEventListener('submit', (event) => {
+  if (!(event.target instanceof HTMLFormElement) || !event.target.matches('[data-payday-buffer]')) return;
+  event.preventDefault();
+  app.savePaydayBuffer(event.target);
+});
 
 const app = new MoneyTrackerApp();
 window.onload = () => app.init();

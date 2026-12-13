@@ -2,6 +2,12 @@
 
 A browser-based tracker for checking, savings, vaults, cash flow, and forecasts. GitHub Pages serves the application; it does not serve personal profiles or statements.
 
+## Plan spending and extra debt payments
+- Forecaster opens on **Compare**. Save hypothetical purchases, monthly expenses, splits over upcoming paychecks, delays, and extra debt payments; add one scenario per alternative. **Timeline** and **Calendar** show the same forecast by day, week, or month. Weekly and monthly summaries preserve the lowest daily balance. **Try sample** does not write sample plans to your profile.
+- The Checking buffer is shared with the Dashboard Payday Plan. The forecast starts with the posted Checking ledger and separately models pending and scheduled activity. Estimated deposits are not bank confirmations; turn off **Include estimated pay** for a cautious view. If the deposit timing is unknown, same-day charges happen first unless you explicitly choose to spend after income.
+- Debt estimates use a fixed monthly model with no new credit-card charges, fees or promo-rate changes. Enter required principal and interest without mortgage escrow. Unspecified payment dates and daily interest can make actual figures differ. The cash forecast only adds the *extra* amount; include required payments in your normal schedule.
+- CSV **Review & import** now always shows the rows and net account movement before saving. Possible duplicates remain unchecked until selected. Reconciliation is offered separately after a Checking import.
+
 ## On a new device
 - To move a profile without a cloud account, open **Transfer → Export File** on the original device, then **Transfer → Import File** on the new one. Imported JSON becomes a separate profile rather than overwriting one.
 - For an encrypted backup, open **Cloud Backup** on the original device and sign in with an existing Control Center email/password. Pick a separate passphrase of at least 16 characters, save it in a password manager, and choose **Back up profile**. On the new device, sign in with the same account, enter that passphrase, and choose **Restore as a copy**.
