@@ -56,7 +56,45 @@ const example={version:2,accounts:{CHECKING:{id:'CHECKING',name:'Checking',verif
      const totals=moneyMonthlyTotals([{date:d,amount:100.03,status:'posted'},{date:d,amount:-19.99,status:'POSTED'},{date:d,amount:999,status:'posted',flow:'Internal Transfer'},{date:d,amount:100,status:'estimated'},{date:d,amount:100,status:'posted',deletedAt:'yes'}],'2026-04-01').get('2026-03');
      check(totals.income===10003&&totals.spending===1999&&totals.count===2,'Monthly cash flow');
    });
+   // User-facing controls should update their view without a reload.
+   await page.evaluate(()=>{
+     const now=new Date();
+     const day=(offset)=>{const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
+     app.state.transactions=[
+       {id:'planned_0',groupId:'planned',isTemplate:true,account:'CHECKING',date:day(1),description:'Fixture planned bill',category:'Bills and Utilities',amount:-25,status:'estimated',ruleConfig:{interval:1,freq:'weeks',endType:'count',endVal:3}},
+       {id:'test_checking',account:'CHECKING',date:day(0),description:'Fixture transfer',category:'Transfers',flow:'Internal Transfer',amount:-12,status:'POSTED'}
+     ];
+     app.expandRecurringTemplates();app.recalculateBalances();app.switchTab('dashboard');
+   });
+   await page.locator('#dashSpendingRange').selectOption('last_week');
+   await page.locator('#dashBillRange').selectOption('14');
+   await page.locator('#dashUpcomingBills').getByText('Fixture planned bill').first().waitFor();
+   const paid=page.locator('#dashUpcomingBills [title="Mark as Paid"]').first();
+   const paidId=await paid.getAttribute('data-ui-value');
+   await paid.click();
+   assert.equal(await page.locator('#dashUpcomingBills [data-ui-value="'+paidId+'"]').count(),0);
+   await page.locator('#tabStrip [data-tab=checking]').click();
+   await page.locator('tr[data-tx-row=test_checking] select').selectOption('Dining');
+   assert.equal(await page.evaluate(()=>app.state.transactions.find(t=>t.id==='test_checking').flow),'Flexible Spending');
+   await page.locator('#tabStrip [data-tab=dashboard]').click();
+   assert.equal(await page.locator('#dashSpendingRange').inputValue(),'last_week');
+   assert.match(await page.locator('#moneyMonthly').innerText(),/\$37\.00/);
+   await page.locator('#moneyBackupButton').click();
+   await page.getByText('How to move a profile to another device').click();
+   await page.getByText('On the other device:',{exact:true}).waitFor();
+   const xyz=await page.locator('.money-backup-dialog').boundingBox();
+   assert.ok(Math.abs(xyz.x+xyz.width/2-width/2)<2,'Cloud dialog is centered horizontally');
+   assert.ok(Math.abs(xyz.y+xyz.height/2-850/2)<2,'Cloud dialog is centered vertically');
+   await page.locator('#money-cloud-close').click();
    if(width===390){
+    await page.evaluate(()=>{
+      app.openReconcileModal();
+      document.querySelector('#reconcileTargetBalance').value='41';
+    });
+    await page.locator('#modalContainer [data-action=closeModal]').first().click();
+    assert.equal(await page.locator('#reconcileTargetBalance').count(),0);
+    assert.equal(await page.evaluate(()=>app.state.pendingItems.length),0);
+    await page.evaluate(()=>app.restoreProfileCopy({version:2, accounts:{CHECKING:{id:'CHECKING',name:'Checking',verifiedBalance:100},SAVINGS:{id:'SAVINGS',name:'Savings',verifiedBalance:250}},transactions:[]},'Clean backup test'));
     await page.getByRole('button',{name:'Import CSV'}).click();
     const csv=Buffer.from('Date,Description,Type,Amount,Balance\n2026-12-01,Example shop,Debit,-10,0\n2026-12-01,Example shop,Debit,-10,-10');
     async function csvImport(){
@@ -91,7 +129,7 @@ const example={version:2,accounts:{CHECKING:{id:'CHECKING',name:'Checking',verif
     await page.locator('#money-cloud-passphrase').fill('long synthetic passphrase only');
     await page.locator('#money-cloud-restore').click();
     await page.getByRole('status').filter({hasText:'Restored as a new local profile'}).waitFor();
-    assert.equal(await page.evaluate(()=>app.activeProfile),'Synthetic test (restored)');
+    assert.equal(await page.evaluate(()=>app.activeProfile),'Clean backup test (restored)');
     assert.equal(await page.evaluate(()=>app.state.transactions.length),2);
     await page.locator('#money-cloud-close').click();
    }

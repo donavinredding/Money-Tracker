@@ -294,6 +294,10 @@ class MoneyTrackerApp {
     const target = profiles[name];
     this.activeProfile = name;
     this.state = target.state;
+    this.selectedRows.clear();
+    this.searchQuery = '';
+    this.showLockedOnly = false;
+    this.moneySelectedMonth = null;
     localStorage.setItem('MONEY_TRACKER_ACTIVE_PROFILE', name);
 
     this.expandRecurringTemplates();
@@ -888,7 +892,8 @@ class MoneyTrackerApp {
       const endVal = cfg.endVal != null ? cfg.endVal : cfg.count;
       const maxMonths = Math.max(1, Math.min(cfg.maxMonths || 32, 32));
 
-      const startDate = new Date(tmpl.date + 'T00:00:00');
+      const origin = moneyDate(cfg.startDate) ? cfg.startDate : tmpl.date;
+      const startDate = new Date(origin + 'T00:00:00');
       const capDate = new Date(startDate);
       capDate.setMonth(capDate.getMonth() + maxMonths);
 
@@ -925,7 +930,7 @@ class MoneyTrackerApp {
         const isSkipped = cfg.skippedDates && cfg.skippedDates.includes(dateStr);
 
         if (!alreadyPosted && !isSkipped) {
-          out.push({ ...tmpl, id: `${tmpl.groupId}_${i}`, date: dateStr, isTemplate: false });
+          out.push({ ...tmpl, id: `${tmpl.groupId}_${i}`, date: dateStr, ruleConfig: { ...cfg, startDate: origin }, isTemplate: false });
         }
 
         if (freq === 'days') cur.setDate(cur.getDate() + interval);
@@ -1269,6 +1274,7 @@ class MoneyTrackerApp {
       }
     });
 
+    window.addEventListener('pagehide', () => { if (this.saveTimeout) this._flushState(); });
     window.addEventListener('resize', () => {
       if (this.resizeTimeout) cancelAnimationFrame(this.resizeTimeout);
       this.resizeTimeout = requestAnimationFrame(() => this.renderCharts());
@@ -1301,6 +1307,13 @@ class MoneyTrackerApp {
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     document.querySelector(`.tab-btn[data-tab="${tabId}"]`)?.classList.add('active');
     this.renderTabContent(tabId);
+  }
+
+  refreshCurrentView() {
+    this.renderTabContent(this.currentTab);
+    if (this.currentTab === 'calendar' && this.currentDrawerDate) {
+      this.openDayDrawer(this.currentDrawerDate);
+    }
   }
 
   renderTabContent(tabId) {
@@ -1392,10 +1405,10 @@ class MoneyTrackerApp {
               <h3 style="font-size:1rem; font-weight:600;">Spending by Category</h3>
               <select id="dashSpendingRange" data-ui-change="h1"
                 style="width:auto; min-width:150px; padding:0.25rem 0.5rem; font-size:0.75rem; border-radius:var(--radius-sm); background:var(--bg-base); color:var(--text-main); border:1px solid var(--border-subtle);">
-                <option value="last_month">Last Month</option>
-                <option value="last_week">Last Week</option>
-                <option value="month_avg">Monthly Average</option>
-                <option value="week_avg">Weekly Average</option>
+                <option value="last_month" ${this.spendingRange === 'last_month' ? 'selected' : ''}>Last Month</option>
+                <option value="last_week" ${this.spendingRange === 'last_week' ? 'selected' : ''}>Last Week</option>
+                <option value="month_avg" ${this.spendingRange === 'month_avg' ? 'selected' : ''}>Monthly Average</option>
+                <option value="week_avg" ${this.spendingRange === 'week_avg' ? 'selected' : ''}>Weekly Average</option>
               </select>
             </div>
             <div class="money-donut-layout">
@@ -1592,17 +1605,16 @@ class MoneyTrackerApp {
   }
 
   markBillAsPaid(txId) {
-    const tx = this.state.transactions.find(t => t.id === txId);
+    const tx = this.state.transactions.find(t => t.id === txId && t.status === 'estimated' && !t.deletedAt);
     if (!tx) return;
-
-    // Find the template for this recurring bill
-    const template = this.state.transactions.find(t => t.groupId === tx.groupId && t.isTemplate);
-    if (template) {
-      if (!template.ruleConfig) template.ruleConfig = {};
-      if (!template.ruleConfig.skippedDates) template.ruleConfig.skippedDates = [];
-      // Add this specific date to the "skipped" list
-      template.ruleConfig.skippedDates.push(tx.date);
+    if (tx.groupId) {
+      for (const item of this.state.transactions) {
+        if (item.groupId !== tx.groupId || item.status !== 'estimated') continue;
+        const config = item.ruleConfig || {};
+        item.ruleConfig = { ...config, skippedDates: [...new Set([...(config.skippedDates || []), tx.date])] };
+      }
     }
+    this.state.transactions = this.state.transactions.filter(item => item !== tx);
 
     // Create a real POSTED transaction for today
     this.state.transactions.push({
@@ -1620,7 +1632,7 @@ class MoneyTrackerApp {
     this.expandRecurringTemplates();
     this.recalculateBalances();
     this.saveState();
-    this.renderTabContent(this.currentTab);
+    this.refreshCurrentView();
     this.checkRecurringReminders(); // Update the bell badge
     this.showToast(`✅ Marked ${tx.description} as paid`);
   }
@@ -2463,24 +2475,14 @@ class MoneyTrackerApp {
 
   updateRowCategory(id, newCat) {
     const tx = this.state.transactions.find(t => t.id === id);
-    if (!tx) return;
-    tx.category = newCat; tx.locked = true;
+    if (!tx || !CATEGORIES.includes(newCat)) return;
+    tx.category = newCat;
+    tx.flow = CATEGORY_FLOW_MAP[newCat];
+    tx.locked = true;
+    this.recalculateVaultBalances();
     this.saveState();
-    const row = document.querySelector(`tr[data-tx-row="${id}"]`);
-    if (row) {
-      const cells = row.querySelectorAll('td');
-      if (cells[4]) cells[4].innerHTML = `<span style="font-size:0.75rem; color:var(--text-muted)">${CATEGORY_FLOW_MAP[newCat] || 'Flexible Spending'}</span>`;
-      if (cells[8]) cells[8].innerHTML = tx.locked ? '🔒' : '🔓';
-      const sw = row.querySelector('.cat-select-wrapper');
-      if (sw) {
-        const c = CATEGORY_COLORS[newCat] || CATEGORY_COLORS['Miscellaneous'];
-        sw.style.setProperty('--cat-bg', c.bg);
-        sw.style.setProperty('--cat-color', c.color);
-        sw.style.setProperty('--cat-border', c.border);
-        sw.style.setProperty('--cat-glow', c.glow);
-      }
-    }
-    this.showToast(`Updated to ${newCat}`);
+    this.renderCheckingView();
+    this.showToast('Updated to ' + newCat);
   }
 
   toggleLock(id) {
@@ -2539,7 +2541,7 @@ class MoneyTrackerApp {
   toggleLockedFilter() {
     this.showLockedOnly = !this.showLockedOnly;
     this.selectedRows.clear(); // selection resets when the visible set changes
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.showToast(this.showLockedOnly ? '🔒 Showing locked only' : 'Showing all transactions');
   }
 
@@ -2552,7 +2554,7 @@ class MoneyTrackerApp {
     });
     this.saveState();
     // Keep selection so user can chain (e.g. lock → set category)
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.showToast(`🔒 Locked ${count} transaction${count !== 1 ? 's' : ''}`);
   }
 
@@ -2565,7 +2567,7 @@ class MoneyTrackerApp {
     });
     this.selectedRows.clear(); // Unlocked rows vanish in locked-only view
     this.saveState();
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.showToast(`🔓 Unlocked ${count} transaction${count !== 1 ? 's' : ''}`);
   }
 
@@ -2581,7 +2583,7 @@ class MoneyTrackerApp {
     });
     this.selectedRows.clear();
     this.saveState();
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.showToast(`Toggled — 🔒 ${locked} locked, 🔓 ${unlocked} unlocked`);
   }
 
@@ -2658,7 +2660,7 @@ class MoneyTrackerApp {
   recalculateVaultsAndSync() {
     this.recalculateBalances();
     this.saveState();
-    this.renderTabContent('savings');
+    this.refreshCurrentView();
     this.showToast('✓ Vaults synced with transaction history');
   }
 
@@ -2739,7 +2741,10 @@ class MoneyTrackerApp {
       const rule = this._findMatchingRule(t.description, t.nickname);
       if (rule) {
         if (rule.nickname) t.nickname = rule.nickname;
-        if (rule.category) t.category = rule.category;
+        if (rule.category && Object.hasOwn(CATEGORY_FLOW_MAP, rule.category)) {
+          t.category = rule.category;
+          t.flow = CATEGORY_FLOW_MAP[rule.category];
+        }
       }
     });
   }
@@ -3071,7 +3076,7 @@ class MoneyTrackerApp {
 
   changeMonth(btn) {
     const offset = parseInt(btn.dataset.offset) || 0;
-    this.calendarMonth.setMonth(this.calendarMonth.getMonth() + offset);
+    this.calendarMonth = new Date(this.calendarMonth.getFullYear(), this.calendarMonth.getMonth() + offset, 1);
     this.renderCalendarView();
     this.renderCalendarChart();
   }
@@ -3773,7 +3778,7 @@ class MoneyTrackerApp {
     this.recalculateLoanBalances();
     this.saveState();
     this.closeModal();
-    this.renderTabContent('debts');
+    this.refreshCurrentView();
     this.showToast(`Loan "${name}" added`);
   }
 
@@ -3799,7 +3804,7 @@ class MoneyTrackerApp {
     this.recalculateLoanBalances();
     this.saveState();
     this.closeModal();
-    this.renderTabContent('debts');
+    this.refreshCurrentView();
     this.showToast('Loan updated');
   }
 
@@ -3809,7 +3814,7 @@ class MoneyTrackerApp {
     this.state.loans = this.state.loans.filter(l => l.id !== id);
     this.saveState();
     this.closeModal();
-    this.renderTabContent('debts');
+    this.refreshCurrentView();
     this.showToast('Loan deleted');
   }
 
@@ -4058,7 +4063,7 @@ class MoneyTrackerApp {
     this.state.selectedState = code;
     this.saveState();
     this.closeModal();
-    this.renderTabContent('paycheck');
+    this.refreshCurrentView();
     this.showToast(`Saved ${name} brackets`);
   }
 
@@ -4072,7 +4077,7 @@ class MoneyTrackerApp {
     }
     this.saveState();
     this.closeModal();
-    this.renderTabContent('paycheck');
+    this.refreshCurrentView();
     this.showToast(`Deleted ${code}`);
   }
 
@@ -4086,7 +4091,7 @@ class MoneyTrackerApp {
     this.state.selectedState = 'OK';
     this.saveState();
     this.closeModal();
-    this.renderTabContent('paycheck');
+    this.refreshCurrentView();
     this.showToast('Reset to default state brackets');
   }
 
@@ -4337,7 +4342,8 @@ class MoneyTrackerApp {
 
   renderCharts() {
     try {
-      if (this.currentTab === 'checking') this.renderCheckingChart();
+      if (this.currentTab === 'dashboard') this.renderDashDonut();
+      else if (this.currentTab === 'checking') this.renderCheckingChart();
       else if (this.currentTab === 'networth') { this.renderNetWorthChart(); this.renderDonutChart(); }
       else if (this.currentTab === 'debts') this.renderDebtSimulation();
       else if (this.currentTab === 'forecaster') this.renderForecasterChart();
@@ -4539,7 +4545,7 @@ class MoneyTrackerApp {
     const txsByCategory = {}; // NEW: Store raw transactions for the tooltip
 
     this.state.transactions.forEach(t => {
-      if (t.deletedAt || t.status === 'estimated' || parseFloat(t.amount) >= 0) return;
+      if (t.deletedAt || t.status === 'estimated' || t.category === 'Transfers' || t.flow === 'Internal Transfer' || parseFloat(t.amount) >= 0) return;
       const txDate = new Date(t.date + 'T00:00:00');
       if (txDate < start || txDate > now) return;
 
@@ -4930,15 +4936,8 @@ class MoneyTrackerApp {
     document.getElementById('modalContainer').innerHTML = html;
   }
 
-  closeModal(forceOrEl = false) {
-    let force = forceOrEl === true;
-
-    // Only auto-save if the Sync modal is ACTUALLY open
-    if (!force && document.getElementById('reconcileTargetBalance')) {
-      this.saveReconcileItems();
-      return;
-    }
-    document.querySelectorAll('.modal-overlay').forEach(o => o.classList.remove('active'));
+  closeModal() {
+    document.getElementById('modalContainer')?.replaceChildren();
   }
 
   /* ============================================================
@@ -5100,6 +5099,8 @@ class MoneyTrackerApp {
     const rules = this.state.customRules;
     if (isNaN(i) || i <= 0 || !rules || !rules[i]) return;
     [rules[i - 1], rules[i]] = [rules[i], rules[i - 1]];
+    this.applyCustomRules();
+    this.recalculateVaultBalances();
     this.saveState();
     this.openRulesModal();
     this.renderTabContent(this.currentTab);
@@ -5110,6 +5111,8 @@ class MoneyTrackerApp {
     const rules = this.state.customRules;
     if (isNaN(i) || !rules || i >= rules.length - 1) return;
     [rules[i + 1], rules[i]] = [rules[i], rules[i + 1]];
+    this.applyCustomRules();
+    this.recalculateVaultBalances();
     this.saveState();
     this.openRulesModal();
     this.renderTabContent(this.currentTab);
@@ -5331,7 +5334,7 @@ class MoneyTrackerApp {
   }
 
   openReconcileModal() {
-    const ledger = this.getBalances('CHECKING').ledger;
+    const ledger = this.getBalances('CHECKING').available;
 
     this.openModal(`
       <div class="modal-overlay active">
@@ -5342,7 +5345,7 @@ class MoneyTrackerApp {
           </div>
           
           <p style="font-size:0.85rem; color:var(--text-muted); margin-bottom:1.25rem; line-height:1.4;">
-            Your app's ledger says <strong>$${ledger.toFixed(2)}</strong>. Enter your bank's <strong>Actual Available Balance</strong> below to find out how much you need to put in pending items to make them match.
+            Your app's available balance is <strong>$${ledger.toFixed(2)}</strong>. Enter your bank's <strong>Actual Available Balance</strong> below to find out how much you need to put in pending items to make them match.
           </p>
           
           <div style="background:var(--bg-base); padding:1rem; border-radius:var(--radius-sm); margin-bottom:1.5rem;">
@@ -5364,11 +5367,11 @@ class MoneyTrackerApp {
           </div>
 
           <div style="font-size:0.75rem; color:var(--text-pending); background:rgba(255,176,32,0.08); border:1px solid rgba(255,176,32,0.25); padding:0.75rem; border-radius:var(--radius-sm); margin-bottom:1rem; line-height:1.4;">
-            💡 <strong>Auto-Fill:</strong> If you close this window without fully covering the gap, the app will automatically create a <em>"Pending Adjustment"</em> for the rest so your balance matches your bank exactly.
+            💡 <strong>Auto-Fill:</strong> If you save with a gap remaining, the app will create a <em>"Pending Adjustment"</em> for the rest so your balance matches your bank exactly.
           </div>
 
           <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1.5rem;">
-            <button class="btn btn-sm" data-action="closeModal">Auto-Adjust & Close</button>
+            <button class="btn btn-sm" data-action="closeModal">Cancel</button>
             <button class="btn btn-primary btn-sm" data-action="saveReconcileItems">Save & Sync</button>
           </div>
         </div>
@@ -5385,8 +5388,8 @@ class MoneyTrackerApp {
     if (!targetInput || !mathDisplay || !itemsContainer) return;
 
     const target = parseFloat(targetInput.value) || 0;
-    const ledger = this.getBalances('CHECKING').ledger;
-    const totalGap = target - ledger;
+    const ledger = this.getBalances('CHECKING').available;
+    const totalGap = target - this.getBalances('CHECKING').available;
 
     // We use absolute values so the user just types positive numbers
     let addedPending = 0;
@@ -5440,8 +5443,8 @@ class MoneyTrackerApp {
     if (!list) return;
 
     const target = parseFloat(document.getElementById('reconcileTargetBalance')?.value) || 0;
-    const ledger = this.getBalances('CHECKING').ledger;
-    const totalGap = Math.abs(target - ledger);
+    const ledger = this.getBalances('CHECKING').available;
+    const totalGap = Math.abs(target - this.getBalances('CHECKING').available);
 
     let addedPending = 0;
     document.querySelectorAll('.reconcile-item-amount').forEach(input => {
@@ -5464,14 +5467,14 @@ class MoneyTrackerApp {
   }
 
   saveReconcileItems() {
-    if (!document.getElementById('reconcileMathDisplay')) return;
+    if (!document.querySelector('#modalContainer .modal-overlay.active #reconcileMathDisplay')) return;
 
     const targetInput = document.getElementById('reconcileTargetBalance');
     if (!targetInput) return;
 
-    const target = parseFloat(targetInput.value) || 0;
-    const ledger = this.getBalances('CHECKING').ledger;
-    const totalGap = target - ledger;
+    const target = parseFloat(targetInput.value);
+    if (!Number.isFinite(target)) { this.showToast('Enter your available balance before saving.'); targetInput.focus(); return; }
+    const totalGap = target - this.getBalances('CHECKING').available;
 
     // If Bank is lower than App (e.g. 828 vs 909), we need to subtract money.
     const isExpense = totalGap < 0;
@@ -5520,7 +5523,7 @@ class MoneyTrackerApp {
 
     this.saveState();
     this.closeModal(true);
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
   }
 
   openVaultModal() {
@@ -6464,7 +6467,7 @@ class MoneyTrackerApp {
 
     this.expandRecurringTemplates();
     this.saveState();
-    this.renderTabContent('calendar');
+    this.refreshCurrentView();
 
     if (isEdit) {
       this.openManageRecurringModal();
@@ -6488,7 +6491,7 @@ class MoneyTrackerApp {
       t => !(t.status === 'estimated' && t.groupId === groupId)
     );
     this.saveState();
-    this.renderTabContent('calendar');
+    this.refreshCurrentView();
     this.openManageRecurringModal();
     this.showToast('Recurring item deleted');
   }
@@ -6507,7 +6510,7 @@ class MoneyTrackerApp {
     );
     this.saveState();
     this.closeModal();
-    this.renderTabContent('calendar');
+    this.refreshCurrentView();
     this.showToast('Recurring item deleted');
   }
 
@@ -6534,7 +6537,7 @@ class MoneyTrackerApp {
     tx.deletedAt = new Date().toISOString();
     this.recalculateBalances();
     this.saveState();
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.showToast('🗑 Moved to Trash');
   }
 
@@ -6543,7 +6546,7 @@ class MoneyTrackerApp {
     if (!confirm('Remove this pending item?')) return;
     this.state.pendingItems = this.state.pendingItems.filter(p => p.id !== id);
     this.saveState();
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.showToast('Pending item removed');
   }
 
@@ -6579,7 +6582,7 @@ class MoneyTrackerApp {
     // 3. Recalculate and save
     this.recalculateBalances();
     this.saveState();
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.showToast('✅ Pending item marked as Posted');
   }
 
@@ -6593,7 +6596,7 @@ class MoneyTrackerApp {
     this.selectedRows.clear();
     this.recalculateBalances();
     this.saveState();
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.showToast(`🗑 Moved ${count} transaction${count !== 1 ? 's' : ''} to Trash`);
   }
 
@@ -6604,7 +6607,7 @@ class MoneyTrackerApp {
     delete tx.deletedAt;
     this.recalculateBalances();
     this.saveState();
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.openTrashModal();
     this.showToast('✓ Transaction restored');
   }
@@ -6617,7 +6620,7 @@ class MoneyTrackerApp {
     this.state.transactions = this.state.transactions.filter(t => t.id !== id);
     this.recalculateBalances();
     this.saveState();
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.openTrashModal();
     this.showToast('Deleted permanently');
   }
@@ -6629,7 +6632,7 @@ class MoneyTrackerApp {
     if (!confirm('DOUBLE CONFIRMATION: This cannot be undone.')) return;
     this.state.transactions = this.state.transactions.filter(t => !t.deletedAt);
     this.saveState();
-    this.renderTabContent('checking');
+    this.refreshCurrentView();
     this.closeModal();
     this.showToast('Trash emptied');
   }

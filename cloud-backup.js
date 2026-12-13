@@ -9,8 +9,19 @@
   dialog.className='money-backup-dialog';
   dialog.setAttribute('aria-labelledby','money-cloud-title');
   dialog.innerHTML=`
-    <h2 id="money-cloud-title">Private cloud backup</h2>
+    <div class="money-backup-heading">
+      <h2 id="money-cloud-title">Private cloud backup</h2>
+      <button id="money-cloud-close" class="btn btn-sm" type="button">Close</button>
+    </div>
     <p>Back up or restore one profile across devices. Nothing is uploaded automatically. Your backup is encrypted on this device before upload.</p>
+    <details id="money-cloud-tutorial" class="money-backup-tutorial">
+      <summary>How to move a profile to another device</summary>
+      <ol>
+        <li><strong>On the device with your latest data:</strong> Open that profile. Sign in below with your Control Center email and password. Enter a separate backup passphrase (at least 16 characters), then choose <strong>Back up profile</strong>. Wait for <strong>Encrypted backup saved</strong>.</li>
+        <li><strong>On the other device:</strong> Open Money Tracker and choose <strong>Cloud Backup</strong>. Sign in with the same account and enter the same backup passphrase. Choose <strong>Restore as a copy</strong> and confirm. Your existing profiles stay untouched.</li>
+      </ol>
+      <p>This is not live sync. There’s one cloud backup per account; replacing it asks first. Keep your passphrase safe: it cannot be recovered.</p>
+    </details>
     <form id="money-cloud-auth">
       <label>Control Center email <input name="email" type="email" autocomplete="username" required></label>
       <label>Control Center password <input name="password" type="password" autocomplete="current-password" required></label>
@@ -26,8 +37,7 @@
         <button id="money-cloud-signout" class="btn" type="button">Sign out here</button>
       </div>
     </section>
-    <p id="money-cloud-status" class="money-backup-status" role="status"></p>
-    <button id="money-cloud-close" class="btn" type="button">Close</button>`;
+    <p id="money-cloud-status" class="money-backup-status" role="status"></p>`;
   document.body.append(dialog);
   const el=id=>dialog.querySelector('#money-cloud-'+id);
   const auth=el('auth'), panel=el('panel'), phrase=el('passphrase'), status=el('status');
