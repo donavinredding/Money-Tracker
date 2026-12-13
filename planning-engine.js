@@ -157,7 +157,7 @@ const MoneyPlan = (() => {
     if(!Number.isSafeInteger(cents)||cents===0) return null;
     return {id:row.id,date,cents,label:String(row.nickname||row.description||'Forecast item'),
       kind:transfer?'transfer':cents>0?'income':'expense',certainty:'estimated',source,
-      account:row.account,category:row.category,flow:row.flow,afterIncome:row.afterIncome===true,originalDate:row.date,
+      account:row.account,groupId:row.groupId,category:row.category,flow:row.flow,afterIncome:row.afterIncome===true,originalDate:row.date,
       isPaycheck:source==='recurring'&&!transfer&&cents>0&&
         (row.groupId || /pay(?:day|check|roll)|salary|wages/i.test(String(row.description||row.label||'')))&&
         (String(row.category||'').toLowerCase()==='income'||String(row.flow||'').toLowerCase()==='income')&&

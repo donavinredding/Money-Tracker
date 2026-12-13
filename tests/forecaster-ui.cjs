@@ -20,7 +20,7 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
    const baseline=await trace('base');
    const both=await trace('plan');
    assert.match(await scope(),/\$40\.00.*\$60\.00 below buffer/s);
-   assert.match(await scope(),/2 scenarios on/);
+   assert.match(await scope(),/2 scenarios on the graph/);
    if(process.env.MP_SNAPDIR){await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:process.env.MP_SNAPDIR+"/compare-"+width+".png",fullPage:false});}
    await selectDay('2027-04-13');
    assert.match(await text(),/With selected scenarios: \$640\.00 lowest[\s\S]*Current forecast low: \$1,040\.00/);
@@ -44,17 +44,15 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
    await planner.getByRole('button',{name:'Next month'}).click();
    assert.match(await planner.locator('.mp-cal-head').innerText(),/May 2027/);
    await planner.getByRole('button',{name:'Previous month'}).click();
-   await planner.getByRole('button',{name:'Calendar',exact:true}).click();
+   assert.equal(await planner.locator('[aria-label="Forecaster view"]').count(),0);
    await selectDay('2027-04-09');
    assert.match(await text(),/Upcoming bills/);
    assert.equal(await planner.locator('[data-forecast-day="2027-04-09"]').getAttribute('aria-pressed'),'true');
-   await planner.getByRole('button',{name:'Timeline',exact:true}).click();
    await planner.getByText('Show balance table',{exact:true}).click();
    for(const unit of ['day','week','month']){
     await planner.locator('[name=grain]').selectOption(unit);
     assert.match(await planner.locator('.mp-table').innerText(),/\$40\.00/);
    }
-   await planner.getByRole('button',{name:'Compare',exact:true}).click();
    // Delay both copies of a single payday, then verify split payments follow the moved date.
    for(const name of ['Delay A','Delay B']){
      await planner.getByRole('button',{name:'Try a plan',exact:true}).click();
@@ -75,6 +73,7 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
    await selectDay('2027-04-15');
    assert.match(await text(),/Expected payday \(delayed by Delay A\) · \$700\.00/);
    assert.match(await text(),/Split A · part 1 of 2 · -\$45\.00/);
+   await planner.getByText(/^Scenario notes/).click();
    assert.match(await planner.innerText(),/moved only once/);
    await planner.locator('[name=movingPlan]').selectOption({label:'Buy now'});
    await planner.getByRole('button',{name:'After next payday'}).click();
@@ -108,7 +107,7 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
    const car=planner.locator('article').filter({has:page.getByRole('heading',{name:'Pay the car',exact:true})});
    await car.getByText(/^Car · \$150\.00 extra/).click();
    assert.match(await car.innerText(),/months|monthly payments sooner/);
-   const classic=page.getByText('Classic monthly calculator & saved scenarios',{exact:true});
+   const classic=planner.getByText('Monthly calculator',{exact:true});
    await classic.click();
    assert.equal(await classic.evaluate(n=>n.parentElement.open),true);
    assert.equal(await page.evaluate(()=>app.state.transactions.length),0);

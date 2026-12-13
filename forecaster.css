@@ -96,3 +96,9 @@
 @media(max-width:400px){.mp-move-controls .mp-field{flex:1 1 8rem}.mp-graph-card .mp-cal{padding:.4rem}.mp-day{min-height:40px}}
 
 @media(min-width:761px){.mp-calendar-first{grid-template-columns:minmax(250px,.64fr) minmax(0,1fr)}}
+.mp-monthly .card{margin-top:.6rem;margin-bottom:.65rem!important}
+.mp-monthly .forecast-split-grid{margin:.65rem 0 0}
+.mp-classic-choice{display:flex;align-items:stretch;gap:.25rem;max-width:100%;min-width:0}
+.mp-classic-choice .mp-toggle{flex-wrap:wrap}
+.mp-classic-choice .btn{flex:0 0 auto}
+.mp-scenario-kind{font-size:.72rem;color:var(--text-muted)}

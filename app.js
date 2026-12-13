@@ -1415,7 +1415,6 @@ class MoneyTrackerApp {
       if (tabId === 'forecaster') {
         ForecasterUI.mount(document.getElementById('moneyPlanner'),this);
         this.renderForecaster();
-        document.getElementById('classicForecaster')?.addEventListener('toggle',()=>this.renderForecasterChart());
       }
       if (tabId === 'apy') this.updateApySource();
     } catch (e) {
@@ -1937,8 +1936,10 @@ class MoneyTrackerApp {
     return `
     <section class="view-container active">
       <section id="moneyPlanner" aria-label="Checking cash-flow planner"></section>
-      <details class="mp-details mp-classic" id="classicForecaster">
-        <summary>Classic monthly calculator &amp; saved scenarios</summary>
+      <template id="forecasterMonthlyTemplate">
+      <details class="mp-details mp-monthly" id="monthlyForecaster">
+        <summary>Monthly calculator</summary>
+        <p class="mp-muted">Monthly averages use the same scenario switches above. The date graph only uses scheduled or dated changes.</p>
       <div class="card" style="margin-bottom:1.25rem;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
           <h3 style="font-size:1rem; font-weight:600;">Monthly Baseline</h3>
@@ -1956,27 +1957,9 @@ class MoneyTrackerApp {
           </div>
         </div>
       </div>
-      <div class="card">
-        <div class="forecast-split-grid" id="forecastOutputCards"></div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem; flex-wrap:wrap; gap:0.5rem;">
-          <h3 style="font-size:0.95rem; font-weight:600;">What-If Scenarios</h3>
-          <button class="btn btn-sm btn-primary" data-action="openAddScenarioModal">+ Add Scenario</button>
-        </div>
-        <div id="scenarioList" style="display:flex; flex-direction:column; gap:0.5rem; margin-bottom:1rem;"></div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:1rem; flex-wrap:wrap; gap:0.5rem;">
-          <h4 style="font-size:0.85rem; font-weight:600; color:var(--text-muted);">PROJECTION</h4>
-          <div style="display:flex; gap:0.5rem; align-items:center;">
-            <button class="btn btn-sm" data-action="renderCharts" title="Refresh charts">🔄</button>
-            <div style="display:flex; gap:0.5rem;">
-              <button class="btn btn-sm chart-mode-btn" data-forecaster-range="week">7 days</button>
-              <button class="btn btn-sm chart-mode-btn" data-forecaster-range="month">30 days</button>
-              <button class="btn btn-sm chart-mode-btn active-mode" data-forecaster-range="year">12 months</button>
-            </div>
-          </div>
-        </div>
-        <canvas id="forecasterChart" height="220" style="width:100%; display:block; margin-top:0.5rem;"></canvas>
-      </div>
+      <div class="forecast-split-grid" id="forecastOutputCards"></div>
       </details>
+      </template>
     </section>`;
   }
 
@@ -4231,11 +4214,9 @@ class MoneyTrackerApp {
     const avgFix = gi('fcAvgFixed');
     const avgVar = gi('fcAvgVariable');
 
-    let scenSum = 0;
-    (this.state.scenarios || []).forEach(s => {
-      scenSum += this.computeScenarioImpact(s);
-    });
-
+    const classic = ForecasterUI.effectiveClassic(this.state.scenarios);
+    const scenSum = classic.reduce((sum, scenario) => sum + this.computeScenarioImpact(scenario), 0)
+      + (document.getElementById('moneyPlanner')?.monthlyPlanDelta || 0);
     const netFull = avgInc - avgFix - avgVar + scenSum;
     const netBills = avgInc - avgFix + scenSum;
 
@@ -4252,67 +4233,6 @@ class MoneyTrackerApp {
       <div class="stat-subtext">Income minus Fixed Bills & Scenarios</div>
     </div>`;
 
-    const sList = document.getElementById('scenarioList');
-    if (sList) {
-      const typeIcons = { paycheck: '💰', bill: '📄', loan: '🏦', recurring: '🔁', custom: '⚙️' };
-      const typeLabels = { paycheck: 'Paycheck', bill: 'Bill', loan: 'Loan', recurring: 'Recurring', custom: 'Custom' };
-
-      sList.innerHTML = (this.state.scenarios || []).map(s => {
-        const type = s.type || 'custom';
-        const icon = typeIcons[type] || '⚙️';
-        const typeLabel = typeLabels[type] || 'Scenario';
-
-        const impact = this.computeScenarioImpact({ ...s, active: true });
-        const impactColor = impact >= 0 ? 'var(--accent-positive)' : 'var(--accent-negative)';
-        const impactStr = `${impact >= 0 ? '+' : '-'}$${Math.abs(impact).toFixed(2)}/mo`;
-
-        let subtitle = '';
-        if (type === 'paycheck' || type === 'bill') {
-          const g = this.getRecurringGroupInfo(s.groupId);
-          if (g) subtitle = `${g.description} → $${Math.abs(parseFloat(s.amount) || 0).toFixed(2)}`;
-          else subtitle = 'Missing recurring item';
-        } else if (type === 'loan') {
-          const l = (this.state.loans || []).find(x => x.id === s.loanId);
-          const ov = s.loanOverrides || {};
-          const bal = ov.balance != null ? ov.balance : (l ? l.balance : 0);
-          const rt = ov.rate != null ? ov.rate : (l ? l.rate : 0);
-          const trm = ov.term != null ? ov.term : (l ? (l.term || l.termYears) : 30);
-          const trmU = ov.termUnit != null ? ov.termUnit : (l ? (l.termUnit || 'years') : 'years');
-          subtitle = `${l ? l.name : 'Loan'} · $${(parseFloat(bal) || 0).toFixed(0)} @ ${rt}% × ${trm} ${trmU}`;
-        } else if (type === 'recurring') {
-          subtitle = s.frequency
-            ? `New ${this._formatScenarioFreq(s.frequency).toLowerCase()} · $${Math.abs(parseFloat(s.amount) || 0).toFixed(2)} each`
-            : 'New recurring item';
-        } else {
-          subtitle = s.frequency
-            ? `${this._formatScenarioFreq(s.frequency)} · $${Math.abs(parseFloat(s.amount) || 0).toFixed(2)} each`
-            : 'Freeform adjustment (monthly)';
-        }
-
-        return `
-      <div class="scenario-item ${s.active ? '' : 'disabled'}">
-        <div style="min-width:0; flex:1;">
-          <div style="display:flex; align-items:center; gap:6px;">
-            <span style="font-size:0.9rem;">${icon}</span>
-            <span class="badge" style="background:var(--bg-base); color:var(--text-muted); border:1px solid var(--border-subtle); font-size:0.6rem;">${typeLabel}</span>
-          </div>
-          <div style="font-weight:600; font-size:0.85rem; margin-top:4px;">${this.escapeHtml(s.name)}</div>
-          <div style="font-size:0.7rem; color:var(--text-dim); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(subtitle)}</div>
-          <div class="mono" style="font-size:0.8rem; color:${impactColor}; margin-top:4px;">${impactStr}</div>
-        </div>
-        <div style="display:flex; gap:0.35rem; align-items:center; flex-shrink:0;">
-          <button class="scenario-toggle-btn ${s.active ? 'active' : ''}" data-action="toggleScenario" data-scenario-id="${this.escapeHtml(s.id)}">${s.active ? 'ON' : 'OFF'}</button>
-          <button class="btn btn-sm" data-action="openEditScenarioModal" data-scenario-id="${this.escapeHtml(s.id)}">⚙️</button>
-        </div>
-      </div>`;
-      }).join('');
-    }
-  }
-
-  toggleScenario(btn) {
-    const id = btn.dataset.scenarioId;
-    const sc = this.state.scenarios.find(s => s.id === id);
-    if (sc) { sc.active = !sc.active; this.saveState(); this.renderForecaster(); }
   }
 
   renderAPY() {
@@ -5893,7 +5813,7 @@ class MoneyTrackerApp {
       <option value="custom">Custom — freeform monthly amount</option>
       <option value="paycheck">Paycheck — adjust a recurring income</option>
       <option value="bill">Bill — adjust a recurring bill</option>
-      <option value="loan">Loan — add/modify a debt payment</option>
+      <option value="loan">Loan — model an additional debt payment</option>
       <option value="recurring">Recurring — add a new recurring item</option>
     `;
     this.openModal(`
@@ -5984,7 +5904,8 @@ class MoneyTrackerApp {
         Monthly Impact: <strong style="color:var(--text-muted);">$0.00 / mo</strong>
       </div>
     `;
-      this.updateScenarioPreview(); // Initialize the preview
+      this.addScenarioForecastStart(el, false);
+      this.updateScenarioPreview();
       return;
     }
 
@@ -6080,8 +6001,24 @@ class MoneyTrackerApp {
       <div style="font-size:0.7rem; color:var(--text-dim); margin-top:0.4rem;">
         The monthly principal &amp; interest payment is subtracted as an expense in the projection.
       </div>`;
+      this.addScenarioForecastStart(el, true);
       return;
     }
+  }
+
+  addScenarioForecastStart(el, loan) {
+    const label=document.createElement('label');
+    label.className='mp-field';
+    label.style.marginTop='.65rem';
+    const title=document.createElement('span');
+    title.textContent=loan?'First date of additional payment (optional)':'First date on Checking graph (optional)';
+    const input=document.createElement('input');
+    input.type='date';
+    input.id='scenarioForecastStart';
+    const note=document.createElement('span');
+    note.textContent=loan?'Leave blank for monthly estimates only. Adding a date adds this payment on top of any bills already scheduled.':'Leave blank for monthly estimates only. Adding a date applies this scenario to Checking on its chosen schedule.';
+    label.append(title,input,note);
+    el.append(label);
   }
 
   onScenarioLoanChange() {
@@ -6153,10 +6090,11 @@ class MoneyTrackerApp {
       if (!rawName) scenario.name = `Loan: ${loan ? loan.name : 'Hypothetical'}`;
     }
 
+    scenario.forecastStart = document.getElementById('scenarioForecastStart')?.value || '';
     this.state.scenarios.push(scenario);
     this.saveState();
     this.closeModal();
-    this.renderForecaster();
+    document.getElementById('moneyPlanner')?.refreshScenarioView?.();
     this.showToast('Scenario added');
   }
 
@@ -6168,7 +6106,7 @@ class MoneyTrackerApp {
       <option value="custom" ${type === 'custom' ? 'selected' : ''}>Custom — freeform monthly amount</option>
       <option value="paycheck" ${type === 'paycheck' ? 'selected' : ''}>Paycheck — adjust a recurring income</option>
       <option value="bill" ${type === 'bill' ? 'selected' : ''}>Bill — adjust a recurring bill</option>
-      <option value="loan" ${type === 'loan' ? 'selected' : ''}>Loan — add/modify a debt payment</option>
+      <option value="loan" ${type === 'loan' ? 'selected' : ''}>Loan — model an additional debt payment</option>
       <option value="recurring" ${type === 'recurring' ? 'selected' : ''}>Recurring — add a new recurring item</option>
     `;
     this.openModal(`
@@ -6197,10 +6135,12 @@ class MoneyTrackerApp {
         </div>
       </div>`);
     this.onScenarioTypeChange();
-    setTimeout(() => this.prefillScenarioEdit(s), 0);
+    this.prefillScenarioEdit(s);
   }
 
   prefillScenarioEdit(s) {
+    const start=document.getElementById('scenarioForecastStart');
+    if(start)start.value=s.forecastStart||'';
     const type = s.type || 'custom';
     if (type === 'custom' || type === 'recurring') {
       const el = document.getElementById('scenarioAmountInput');
@@ -6255,17 +6195,18 @@ class MoneyTrackerApp {
     const type = document.getElementById('scenarioTypeInput').value;
     const rawName = document.getElementById('scenarioNameInput').value.trim();
 
-    sc.type = type;
-    sc.frequency = null;
-    sc.groupId = null;
-    sc.loanId = null;
-    sc.loanOverrides = null;
+    const next = {...sc};
+    next.type = type;
+    next.frequency = null;
+    next.groupId = null;
+    next.loanId = null;
+    next.loanOverrides = null;
 
     if (type === 'custom' || type === 'recurring') {
       const amt = parseFloat(document.getElementById('scenarioAmountInput')?.value);
       if (isNaN(amt)) { alert('Enter a valid amount.'); return; }
-      sc.amount = amt;
-      sc.frequency = {
+      next.amount = amt;
+      next.frequency = {
         interval: Math.max(1, parseInt(document.getElementById('scenarioInterval')?.value) || 1),
         freq: document.getElementById('scenarioFreq')?.value || 'months'
       };
@@ -6274,26 +6215,28 @@ class MoneyTrackerApp {
       if (!groupId) { alert('Select a recurring item.'); return; }
       const amt = parseFloat(document.getElementById('scenarioNewAmountInput')?.value);
       if (isNaN(amt)) { alert('Enter a new amount.'); return; }
-      sc.groupId = groupId;
-      sc.amount = Math.abs(amt);
+      next.groupId = groupId;
+      next.amount = Math.abs(amt);
     } else if (type === 'loan') {
       const loanId = document.getElementById('scenarioLoanInput')?.value;
       if (!loanId) { alert('Select a loan.'); return; }
-      sc.loanId = loanId;
-      sc.loanOverrides = {
+      next.loanId = loanId;
+      next.loanOverrides = {
         balance: parseFloat(document.getElementById('scenarioLoanBalance').value) || 0,
         rate: parseFloat(document.getElementById('scenarioLoanRate').value) || 0,
         term: parseFloat(document.getElementById('scenarioLoanTerm').value) || 30,
         termUnit: document.getElementById('scenarioLoanTermUnit').value
       };
-      const months = sc.loanOverrides.termUnit === 'years' ? sc.loanOverrides.term * 12 : sc.loanOverrides.term;
-      sc.amount = -this.calculatePI(sc.loanOverrides.balance, sc.loanOverrides.rate, months);
+      const months = next.loanOverrides.termUnit === 'years' ? next.loanOverrides.term * 12 : next.loanOverrides.term;
+      next.amount = -this.calculatePI(next.loanOverrides.balance, next.loanOverrides.rate, months);
     }
 
-    if (rawName) sc.name = rawName;
+    if (rawName) next.name = rawName;
+    next.forecastStart = document.getElementById('scenarioForecastStart')?.value || '';
+    Object.assign(sc,next);
     this.saveState();
     this.closeModal();
-    this.renderForecaster();
+    document.getElementById('moneyPlanner')?.refreshScenarioView?.();
     this.showToast('Scenario updated');
   }
 
@@ -6303,7 +6246,7 @@ class MoneyTrackerApp {
     this.state.scenarios = this.state.scenarios.filter(s => s.id !== id);
     this.saveState();
     this.closeModal();
-    this.renderForecaster();
+    document.getElementById('moneyPlanner')?.refreshScenarioView?.();
   }
 
   /* ============================================================
@@ -6827,7 +6770,7 @@ class MoneyTrackerApp {
 }
 
 
-const MONEY_UI_ACTIONS = new Set(["addBracketRow", "addNewRule", "bulkLockSelected", "bulkSoftDeleteSelected", "bulkToggleLockSelected", "bulkUnlockSelected", "cancelRuleEdit", "changeMonth", "clearPendingItem", "clearSelection", "closeDrawer", "closeModal", "commitImport", "deleteLoan", "deleteProfile", "deleteRecurringFromEdit", "deleteRecurringGroup", "deleteRule", "deleteScenario", "deleteTaxState", "deleteVault", "editRule", "emptyTrash", "hardDeletePending", "makeTransactionRecurring", "moveRuleDown", "moveRuleUp", "newTaxState", "openAddLoanModal", "openAddPendingModal", "openAddScenarioModal", "openEditBalanceModal", "openEditLoanModal", "openEditRecurringModal", "openEditScenarioModal", "openEditVaultModal", "openImportWizard", "openManageRecurringModal", "openReconcileModal", "openRecurringModal", "openReminderListModal", "openRulesModal", "openSettingsModal", "openTaxBracketModal", "openTransferModal", "openTrashModal", "openVaultModal", "openVaultTransferModal", "permanentlyDeleteTransaction", "recalculateVaultsAndSync", "removeBracketRow", "renderCalendarChart", "renderCharts", "resetTaxBrackets", "restoreTransaction", "saveEditedBalance", "saveEditedLoan", "saveEditedScenario", "saveEditedVault", "saveLoan", "savePendingItem", "saveReconcileItems", "saveRecurringForm", "saveScenario", "saveTaxBrackets", "saveVault", "saveVaultTransfer", "softDeleteTransaction", "startBankSync", "switchProfile", "switchTab", "syncForecaster", "toggleDensity", "toggleLockedFilter", "toggleScenario", "triggerCsvUpload", "trimRecurringAndClose"]);
+const MONEY_UI_ACTIONS = new Set(["addBracketRow", "addNewRule", "bulkLockSelected", "bulkSoftDeleteSelected", "bulkToggleLockSelected", "bulkUnlockSelected", "cancelRuleEdit", "changeMonth", "clearPendingItem", "clearSelection", "closeDrawer", "closeModal", "commitImport", "deleteLoan", "deleteProfile", "deleteRecurringFromEdit", "deleteRecurringGroup", "deleteRule", "deleteScenario", "deleteTaxState", "deleteVault", "editRule", "emptyTrash", "hardDeletePending", "makeTransactionRecurring", "moveRuleDown", "moveRuleUp", "newTaxState", "openAddLoanModal", "openAddPendingModal", "openAddScenarioModal", "openEditBalanceModal", "openEditLoanModal", "openEditRecurringModal", "openEditScenarioModal", "openEditVaultModal", "openImportWizard", "openManageRecurringModal", "openReconcileModal", "openRecurringModal", "openReminderListModal", "openRulesModal", "openSettingsModal", "openTaxBracketModal", "openTransferModal", "openTrashModal", "openVaultModal", "openVaultTransferModal", "permanentlyDeleteTransaction", "recalculateVaultsAndSync", "removeBracketRow", "renderCalendarChart", "renderCharts", "resetTaxBrackets", "restoreTransaction", "saveEditedBalance", "saveEditedLoan", "saveEditedScenario", "saveEditedVault", "saveLoan", "savePendingItem", "saveReconcileItems", "saveRecurringForm", "saveScenario", "saveTaxBrackets", "saveVault", "saveVaultTransfer", "softDeleteTransaction", "startBankSync", "switchProfile", "switchTab", "syncForecaster", "toggleDensity", "toggleLockedFilter", "triggerCsvUpload", "trimRecurringAndClose"]);
 const moneyUiHandlers = {
 click: {
 h0(event) { app.shareProfileFile(); },
