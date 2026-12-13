@@ -46,3 +46,53 @@
 .mp-overview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}
 .mp-overview .mp-stat{background:var(--bg-surface);padding:.65rem;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);overflow-wrap:anywhere}
 .mp-overview .mp-stat strong{font-size:clamp(.9rem,3vw,1.25rem)}
+.mp-main-controls{align-items:center;gap:.65rem}
+.mp-toggles{flex:1 1 17rem;min-width:0;border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:.2rem .45rem .35rem}
+.mp-toggles legend{padding:0 .3rem;color:var(--text-muted);font-size:.84rem}
+.mp-toggle-scroll{display:flex;gap:.35rem;flex-wrap:wrap;max-height:9.1rem;overflow:auto;padding:.16rem}
+.mp-toggle{display:inline-flex;align-items:center;gap:.42rem;min-height:40px;border-radius:var(--radius-sm);border:1px solid var(--border-subtle);padding:.2rem .5rem;cursor:pointer;font-size:.88rem;max-width:100%}
+.mp-toggle:has(input:checked){background:var(--bg-hover);border-color:var(--accent-primary)}
+.mp-toggle input{flex:none;accent-color:var(--accent-primary)}
+.mp-graph-card{gap:1rem}.mp-outlook{display:grid;gap:.28rem}
+.mp-outlook h3{font-size:clamp(1.15rem,3vw,1.55rem)}
+.mp-graph-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.64fr);gap:1rem;align-items:start}
+.mp-visual,.mp-cal,.mp-calendar-side{display:grid;gap:.55rem;min-width:0}
+.mp-plot,.mp-cal,.mp-day-summary,.mp-move{border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-base);padding:.65rem}
+.mp-plot{padding:.25rem .1rem .1rem}.mp-plot svg{max-height:23rem;cursor:crosshair}
+.mp-gridline{stroke:var(--border-subtle);stroke-width:1}
+.mp-axis{fill:var(--text-main);font-size:15px}
+.mp-tick{font-size:13px;fill:var(--text-muted)}
+.mp-buffer-label{fill:#f7be62}.mp-buffer-band{fill:#f7be62;opacity:.08}
+.mp-buffer-line{stroke:#f7be62;stroke-dasharray:4 4;stroke-width:1}
+.mp-date-line{stroke:var(--text-muted);stroke-dasharray:2 4;stroke-width:1}
+.mp-series-base{--mp-series:#a9c5ff}.mp-series-plan{--mp-series:#70e7d3}
+.mp-series{fill:none;stroke:var(--mp-series);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.mp-series.mp-series-base{stroke-dasharray:7 5;stroke-width:3.4}
+.mp-series.mp-series-plan{stroke-width:2.1}
+.mp-low-dot,.mp-day-dot{fill:var(--mp-series);stroke:var(--bg-base);stroke-width:1.5}
+.mp-day-dot{fill:var(--bg-base);stroke:var(--mp-series);stroke-width:2.2}
+.mp-key{display:flex;flex-wrap:wrap;column-gap:.9rem;row-gap:.35rem;color:var(--text-main);font-size:.85rem}
+.mp-key span{display:inline-flex;gap:.32rem;align-items:center}
+.mp-key span::before{content:"";width:1.1rem;border-top:2px solid #70e7d3}
+.mp-key .mp-key-base::before{border-top:2px dashed #a9c5ff}
+.mp-key .mp-key-low::before{width:.5rem;height:.5rem;border:0;background:var(--text-muted);border-radius:50%}
+.mp-cal-head{display:grid;align-items:center;text-align:center;grid-template-columns:auto 1fr auto;gap:.35rem}
+.mp-cal-head .btn{padding:.15rem .55rem;font-size:1.15rem}
+.mp-cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.15rem;text-align:center}
+.mp-weekday{font-size:clamp(.61rem,2.5vw,.78rem);color:var(--text-muted);font-weight:650}
+.mp-day{position:relative;min-height:42px;border:1px solid transparent;border-radius:var(--radius-sm);background:var(--bg-surface);color:var(--text-main);font:inherit;font-size:.87rem;cursor:pointer;min-width:0;padding:.08rem .05rem .55rem}
+.mp-day:disabled{opacity:.45;background:transparent;cursor:default}
+.mp-day-risk{color:#f7be62}.mp-day-mark{position:absolute;font-size:.75rem;left:0;right:0;bottom:.07rem;line-height:1}
+.mp-day[aria-pressed=true]{border-color:var(--accent-primary);background:var(--bg-hover);font-weight:750}
+.mp-cal-key{font-size:.76rem}.mp-day-summary,.mp-move{display:grid;gap:.4rem}
+.mp-day-events{padding-left:1.1rem;color:var(--text-main)}
+.mp-preview{align-items:center;background:var(--bg-hover);border-radius:var(--radius-sm);padding:.4rem}
+.mp-preview-tag{font-size:.85rem;color:#f7be62;padding:.45rem 0}
+.mp-move .mp-field{max-width:19rem}
+.mp-graph-only .mp-visual{max-width:58rem}
+.mp-graph-card .mp-details .mp-table-wrap,#moneyPlanner .mp-details .mp-cards,#moneyPlanner .mp-details .mp-overview{margin-top:.65rem}
+#moneyPlanner .mp-details .mp-controls{margin-top:.5rem}
+@media(max-width:760px){.mp-graph-pair{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:400px){.mp-move-controls .mp-field{flex:1 1 8rem}.mp-graph-card .mp-cal{padding:.4rem}.mp-day{min-height:40px}}
+
+@media(min-width:761px){.mp-calendar-first{grid-template-columns:minmax(250px,.64fr) minmax(0,1fr)}}
