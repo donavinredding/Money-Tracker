@@ -1515,7 +1515,7 @@ class MoneyTrackerApp {
     nextWeek.setDate(today.getDate() + this.upcomingBillsRange);
 
     const bills = this.state.transactions.filter(t => {
-      if (t.status !== 'estimated' || t.deletedAt || t.amount >= 0) return false;
+      if (!this.canMarkBillAsPaid(t)) return false;
       const txDate = new Date(t.date + 'T00:00:00');
       return txDate >= today && txDate <= nextWeek;
     }).sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -1604,8 +1604,15 @@ class MoneyTrackerApp {
     this.renderDashboardView();
   }
 
+  canMarkBillAsPaid(t) {
+    const amount = Number(t.amount);
+    return t.status === 'estimated' && !t.deletedAt && Number.isFinite(amount) && amount < 0
+      && !['Income', 'Transfers'].includes(t.category)
+      && !['Income', 'Internal Transfer'].includes(t.flow);
+  }
+
   markBillAsPaid(txId) {
-    const tx = this.state.transactions.find(t => t.id === txId && t.status === 'estimated' && !t.deletedAt);
+    const tx = this.state.transactions.find(t => t.id === txId && this.canMarkBillAsPaid(t));
     if (!tx) return;
     if (tx.groupId) {
       for (const item of this.state.transactions) {
@@ -3124,13 +3131,12 @@ class MoneyTrackerApp {
               <div style="display:flex; gap:8px; align-items:center;">
                 <span class="mono" style="font-weight:700; color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'}">$${(parseFloat(t.amount) || 0).toFixed(2)}</span>
                 
-                ${t.status !== 'estimated' ? `
-                  <!-- REPEAT BUTTON FOR POSTED ITEMS -->
-                  <button class="btn btn-sm" data-action="makeTransactionRecurring" data-tx-id="${this.escapeHtml(t.id)}" style="padding: 0 6px; height: 22px; font-size: 11px; background: rgba(0,229,255,0.1); border-color: var(--accent-primary); color: var(--accent-primary);" title="Make this a recurring bill">🔁</button>
-                ` : `
-                  <!-- MARK PAID BUTTON FOR ESTIMATED ITEMS -->
-                  <button class="btn btn-sm" data-ui-click="h16" data-ui-value="${this.escapeHtml(t.id)}" style="padding: 0 6px; height: 22px; font-size: 11px; background: rgba(0,255,157,0.1); border-color: var(--accent-positive); color: var(--accent-positive);" title="Mark as Paid">✅</button>
-                `}
+                ${this.canMarkBillAsPaid(t) ? `
+                  <button class="btn btn-sm" data-ui-click="h16" data-ui-value="${this.escapeHtml(t.id)}" title="Mark as Paid">Mark as Paid</button>
+                ` : String(t.status).toLowerCase() === 'posted' ? `
+                  <button class="btn btn-sm" data-action="makeTransactionRecurring" data-tx-id="${this.escapeHtml(t.id)}" title="Set up a recurring transaction">Make recurring</button>
+                ` : ''}
+
               </div>
               <span class="badge badge-posted">${this.escapeHtml(t.category || '—')}</span>
             </div>
@@ -3199,6 +3205,7 @@ class MoneyTrackerApp {
   }
 
   closeDrawer() {
+    this.currentDrawerDate = null;
     document.getElementById('dayDrawer')?.classList.remove('active');
   }
 
