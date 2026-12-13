@@ -1,0 +1,15 @@
+# CSV Money Tracker
+
+A browser-based tracker for checking, savings, vaults, cash flow, and forecasts. GitHub Pages serves the application; it does not serve personal profiles or statements.
+
+## On a new device
+- To move a profile without a cloud account, open **Transfer → Export File** on the original device, then **Transfer → Import File** on the new one. Imported JSON becomes a separate profile rather than overwriting one.
+- For an encrypted backup, open **Cloud Backup** on the original device and sign in with an existing Control Center email/password. Pick a separate passphrase of at least 16 characters, save it in a password manager, and choose **Back up profile**. On the new device, sign in with the same account, enter that passphrase, and choose **Restore as a copy**.
+- Cloud Backup stores one manually updated encrypted snapshot per account, not continuous sync. Replacing a snapshot prompts first and will not overwrite a change made by another device after the prompt. Signing in never uploads anything. The panel clears the login session from browser memory when closed. The passphrase is never stored or sent to Supabase.
+- Local profiles and exported JSON files remain readable on the device. Don't use a shared device for sensitive data or attach private statements to GitHub. Keep a separate backup somewhere safe; losing the encryption passphrase means losing access to that snapshot.
+
+## Implementation
+- Monthly cash flow includes posted, undeleted transactions and excludes entries marked as transfers. The optional savings estimate repeats the net cash flow of the preceding three months, without interest or any starting balance. Make sure your import covers all three months before relying on it.
+- Each CSV file has an account selector; the filename only supplies the default. Date/description plus Amount or Debit/Credit are required. Identical legitimate rows within one statement are counted separately; repeat imports skip already recorded occurrences. Encrypted backup payloads use PBKDF2-SHA-256 (600,000 iterations) and AES-256-GCM.
+- `supabase/money_tracker_backups.sql` defines the dedicated table and per-user access rules. It does not modify Control Center tables or Auth configuration. The browser uses a publishable API key; no privileged key is used.
+- To test locally, serve this directory on localhost, install the pinned development dependencies with `npm ci`, and run `npm run test:policies` and `npm run test:browser`. Set `CHROMIUM_BIN` if using an existing Chromium binary; otherwise install the Playwright browser with `npx playwright install chromium`. Browser tests intercept all backup API traffic, including when an optional local fixture is supplied. No private fixture belongs in this repository.

@@ -4,18 +4,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CSV MONEY TRACKER</title>
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src https://gxlpmwepweujpbumyqvb.supabase.co; base-uri 'none'; object-src 'none'; form-action 'none'">
+  <title>CSV Money Tracker</title>
   
-  <!-- Add your favicon icon here -->
-  <link rel="icon" type="image/png" href="csvmoneytracker.webp">
-  <!-- Alternatively, if you use an SVG icon: -->
-  <!-- <link rel="icon" type="image/svg+xml" href="favicon.svg"> -->
-
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap"
-    rel="stylesheet">
+  <link rel="icon" type="image/webp" href="csvmoneytracker.webp">
   <link rel="stylesheet" href="style.css">
 </head>
 
@@ -23,9 +16,9 @@
 
   <div id="storageWarningBanner" class="storage-warning-banner" style="display:none;">
     <span>⚠ Storage <span class="storage-pct">0%</span> full — <span class="storage-used">0 MB</span></span>
-    <button onclick="app.openSettingsModal('storage')">Manage</button>
-    <button onclick="app.openStorageFullModal()">Trim</button>
-    <button onclick="app.dismissStorageBanner()">✕</button>
+    <button data-ui-click="h5">Manage</button>
+    <button data-ui-click="h24">Trim</button>
+    <button data-ui-click="h25">✕</button>
   </div>
 
   <div class="sticky-header">
@@ -44,6 +37,7 @@
         </button>
         <button class="btn btn-sm" data-action="openImportWizard" title="Import bank CSV file">📥 Import CSV</button>
         <button class="btn btn-sm" data-action="openTransferModal" title="Share or move profile">↔️ Transfer</button>
+        <button class="btn btn-sm" id="moneyBackupButton" type="button">Cloud Backup</button>
         <button class="btn btn-sm" data-action="openSettingsModal">⚙ Settings</button>
         <input type="file" id="jsonInput" accept=".json" style="display:none">
       </div>
@@ -70,7 +64,9 @@
   <div id="modalContainer"></div>
   <div class="toast-container" id="toastContainer"></div>
 
+  <script src="money-tools.js"></script>
   <script src="app.js"></script>
+  <script src="cloud-backup.js"></script>
 </body>
 
 </html>

@@ -419,64 +419,29 @@ class MoneyTrackerApp {
     input.click();
   }
 
-  importProfile(evt) {
-    const file = evt.target.files[0];
+  async importProfile(evt) {
+    const file = evt.target.files?.[0];
     if (!file) return;
-    const rawName = file.name.replace(/\.json$/i, '').trim() || 'Imported';
+    try {
+      if (file.size > 4_000_000) throw new Error('This backup exceeds the 4 MB import limit.');
+      this.restoreProfileCopy(JSON.parse(await file.text()), file.name.replace(/\.json$/i, ''));
+    } catch (error) {
+      this.showToast(error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message);
+    }
+  }
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      let parsed;
-      try { parsed = JSON.parse(e.target.result); }
-      catch (err) { alert('Invalid JSON file'); return; }
-
-      if (!parsed.taxStates || !parsed.taxStates.length) {
-        parsed.taxStates = JSON.parse(JSON.stringify(DEFAULT_TAX_STATES));
-      }
-      parsed.scenarios = parsed.scenarios || [];
-      parsed.scenarios.forEach(s => { if (!s.type) s.type = 'custom'; });
-      parsed.vaults = parsed.vaults || [];
-      parsed.pendingItems = parsed.pendingItems || [];
-      parsed.transactions = parsed.transactions || [];
-      parsed.loans = parsed.loans || [];
-      parsed.customRules = parsed.customRules || parsed.nicknameRules || [];
-      parsed.customRules.forEach(r => {
-        if (!r.category) r.category = '';
-        if (r.doesNotContain == null) r.doesNotContain = '';
-      });
-
-      const profiles = this.loadProfiles();
-      let finalName = rawName;
-      if (profiles[finalName]) {
-        const overwrite = confirm(`A profile named "${finalName}" already exists.\n\nOK = Overwrite it\nCancel = Save as a copy with a new name`);
-        if (!overwrite) {
-          finalName = prompt('Enter a new profile name:', `${finalName} (copy)`);
-          if (!finalName) return;
-          finalName = finalName.trim();
-          if (!finalName) return;
-        }
-      }
-
-      profiles[finalName] = {
-        state: parsed,
-        savedAt: new Date().toISOString()
-      };
-      if (!this.saveProfiles(profiles)) return;
-
-      if (finalName === this.activeProfile) {
-        this.state = parsed;
-        this.expandRecurringTemplates();
-        this.recalculateBalances();
-        this.applyCustomRules();
-        this.renderTabContent(this.currentTab);
-        this.closeModal();
-        this.showToast(`Imported "${finalName}" (Refreshed)`);
-      } else {
-        this.switchProfile(finalName);
-        this.showToast(`Imported "${finalName}"`);
-      }
-    };
-    reader.readAsText(file);
+  restoreProfileCopy(raw, label = 'Restored backup') {
+    const state = normalizeMoneyBackup(raw);
+    if (!this._flushState()) throw new Error('Could not save your current profile. Export it before restoring.');
+    const profiles = Object.assign(Object.create(null), this.loadProfiles());
+    const base = String(label).trim().slice(0, 70) || 'Imported';
+    let name = base;
+    for (let i = 2; Object.hasOwn(profiles, name) || ['__proto__', 'constructor', 'prototype'].includes(name); i++) name = base + ' (' + i + ')';
+    profiles[name] = {state, savedAt: new Date().toISOString()};
+    if (!this.saveProfiles(profiles)) throw new Error('Not enough browser storage to restore this copy.');
+    this.switchProfile(name);
+    this.closeModal(true);
+    this.showToast('Restored "' + name + '" as a separate profile.');
   }
 
   clearCurrentProfileData() {
@@ -491,29 +456,6 @@ class MoneyTrackerApp {
     this.showToast('Current profile data cleared');
   }
 
-  copyShareLink() {
-    try {
-      const stateStr = JSON.stringify(this._getExportState());
-      // Compress to Base64
-      const encoded = btoa(unescape(encodeURIComponent(stateStr)));
-
-      // Safety check for browser URL limits (~2MB)
-      if (encoded.length > 1500000) {
-        this.showToast('⚠ Profile too large for a link. Please use Copy Data or Export File.');
-        return;
-      }
-
-      const url = `${window.location.origin}${window.location.pathname}#import=${encoded}`;
-      navigator.clipboard.writeText(url).then(() => {
-        this.showToast('🔗 Magic Link copied!');
-      }).catch(err => {
-        prompt('Could not copy automatically. Copy this link:', url);
-      });
-    } catch (e) {
-      this.showToast('❌ Profile too large for a link. Use Copy Data or Export File.');
-    }
-  }
-
   copyRawData() {
     try {
       const dataStr = JSON.stringify(this._getExportState());
@@ -525,37 +467,12 @@ class MoneyTrackerApp {
     }
   }
 
-  pasteRawData() {
-    navigator.clipboard.readText().then(text => {
-      if (!text || !text.startsWith('{')) {
-        alert('Clipboard does not contain valid profile data.');
-        return;
-      }
-      try {
-        const parsed = JSON.parse(text);
-        const newName = `Pasted (${new Date().toLocaleDateString()})`;
-        const profiles = this.loadProfiles();
-        profiles[newName] = { state: parsed, savedAt: new Date().toISOString() };
-
-        this.saveProfiles(profiles);
-        this.activeProfile = newName;
-        this.state = parsed;
-        localStorage.setItem('MONEY_TRACKER_ACTIVE_PROFILE', newName);
-
-        this.expandRecurringTemplates();
-        this.recalculateBalances();
-        this.applyCustomRules();
-        this.cleanSpotify();
-        this.recalculateLoanBalances();
-        this.renderTabContent('dashboard');
-        this.closeModal();
-        this.showToast(`✅ Imported "${newName}" from clipboard!`);
-      } catch (e) {
-        alert('The pasted text is not a valid Money Tracker profile.');
-      }
-    }).catch(err => {
-      alert('Could not read clipboard. Ensure you have granted browser permission.');
-    });
+  async pasteRawData() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text.length > 4_000_000) throw new Error('This backup is too large.');
+      this.restoreProfileCopy(JSON.parse(text), 'Pasted backup');
+    } catch (error) { this.showToast(error instanceof SyntaxError ? 'Clipboard does not contain a valid JSON profile.' : error.message); }
   }
 
   openTransferModal() {
@@ -579,7 +496,7 @@ class MoneyTrackerApp {
               <div style="font-size:0.75rem; color:var(--text-dim); margin-bottom:0.75rem; line-height:1.4;">
                 Open your phone's native share menu to send this file directly to <strong>Discord, Google Drive, iCloud, or Messages</strong>.
               </div>
-              <button class="btn btn-sm btn-primary" onclick="app.shareProfileFile()" style="width:100%;">Share File</button>
+              <button class="btn btn-sm btn-primary" data-ui-click="h0" style="width:100%;">Share File</button>
             </div>
             ` : ''}
 
@@ -590,8 +507,8 @@ class MoneyTrackerApp {
                 Download a <code>.json</code> file. You can drag-and-drop this directly into Discord, or upload it to Google Drive to access it from anywhere.
               </div>
               <div style="display:flex; gap:0.5rem;">
-                <button class="btn btn-sm" onclick="app.exportCurrentProfile()" style="flex:1;">Export File</button>
-                <button class="btn btn-sm" onclick="app.triggerImportProfile()" style="flex:1;">Import File</button>
+                <button class="btn btn-sm" data-ui-click="h1" style="flex:1;">Export File</button>
+                <button class="btn btn-sm" data-ui-click="h2" style="flex:1;">Import File</button>
               </div>
             </div>
 
@@ -602,8 +519,8 @@ class MoneyTrackerApp {
                 Paste this into a <strong>Google Doc</strong> or an Email. <em>(Warning: Do not paste into Discord text chat, it will hit the 2000-character limit. Upload the file instead).</em>
               </div>
               <div style="display:flex; gap:0.5rem;">
-                <button class="btn btn-sm" onclick="app.copyRawData()" style="flex:1;">Copy Data</button>
-                <button class="btn btn-sm" onclick="app.pasteRawData()" style="flex:1;">Paste Data</button>
+                <button class="btn btn-sm" data-ui-click="h3" style="flex:1;">Copy Data</button>
+                <button class="btn btn-sm" data-ui-click="h4" style="flex:1;">Paste Data</button>
               </div>
             </div>
 
@@ -667,7 +584,7 @@ class MoneyTrackerApp {
         </div>
 
         <div style="display:flex; flex-direction:column; gap:0.75rem;">
-          <button class="btn" onclick="app.openSettingsModal('storage')" style="justify-content:flex-start; padding:1rem; text-align:left; height:auto;">
+          <button class="btn" data-ui-click="h5" style="justify-content:flex-start; padding:1rem; text-align:left; height:auto;">
             <div style="font-size:1.2rem; margin-right:12px;">💾</div>
             <div>
               <div style="font-weight:700; font-size:0.95rem;">Storage</div>
@@ -675,7 +592,7 @@ class MoneyTrackerApp {
             </div>
           </button>
 
-          <button class="btn" onclick="app.openSettingsModal('backup')" style="justify-content:flex-start; padding:1rem; text-align:left; height:auto;">
+          <button class="btn" data-ui-click="h6" style="justify-content:flex-start; padding:1rem; text-align:left; height:auto;">
             <div style="font-size:1.2rem; margin-right:12px;">📦</div>
             <div>
               <div style="font-weight:700; font-size:0.95rem;">Backups</div>
@@ -683,7 +600,7 @@ class MoneyTrackerApp {
             </div>
           </button>
 
-          <button class="btn" onclick="app.openSettingsModal('appearance')" style="justify-content:flex-start; padding:1rem; text-align:left; height:auto;">
+          <button class="btn" data-ui-click="h7" style="justify-content:flex-start; padding:1rem; text-align:left; height:auto;">
             <div style="font-size:1.2rem; margin-right:12px;">🎨</div>
             <div>
               <div style="font-weight:700; font-size:0.95rem;">Appearance</div>
@@ -696,7 +613,7 @@ class MoneyTrackerApp {
 
     if (screen !== 'home') {
       const backBtn = `
-        <button onclick="app.openSettingsModal('home')" style="background:transparent; border:none; color:var(--accent-primary); font-weight:600; font-size:0.85rem; cursor:pointer; padding:0; margin-bottom:1rem; display:flex; align-items:center; gap:6px;">
+        <button data-ui-click="h8" style="background:transparent; border:none; color:var(--accent-primary); font-weight:600; font-size:0.85rem; cursor:pointer; padding:0; margin-bottom:1rem; display:flex; align-items:center; gap:6px;">
           ← Back to Profile
         </button>
       `;
@@ -710,14 +627,14 @@ class MoneyTrackerApp {
             </div>
           </div>
           <div style="display:flex; flex-direction:column; gap:0.6rem;">
-            <button class="btn btn-primary" onclick="app.exportCurrentProfile()" style="justify-content:flex-start; padding:0.75rem 1rem;">
+            <button class="btn btn-primary" data-ui-click="h1" style="justify-content:flex-start; padding:0.75rem 1rem;">
               📥 <div style="text-align:left;"><div style="font-weight:600;">Export Current Profile</div><div style="font-size:0.7rem; color:var(--text-dim); font-weight:400;">Download "${this.escapeHtml(this.activeProfile)}.json"</div></div>
             </button>
-            <button class="btn" onclick="app.triggerImportProfile()" style="justify-content:flex-start; padding:0.75rem 1rem;">
+            <button class="btn" data-ui-click="h2" style="justify-content:flex-start; padding:0.75rem 1rem;">
               📤 <div style="text-align:left;"><div style="font-weight:600;">Import JSON as New Profile</div><div style="font-size:0.7rem; color:var(--text-dim); font-weight:400;">Filename becomes the profile name</div></div>
             </button>
             <div style="border-top:1px solid var(--border-subtle); margin-top:0.5rem; padding-top:0.75rem;">
-              <button class="btn btn-danger" onclick="app.clearCurrentProfileData()" style="justify-content:flex-start; padding:0.75rem 1rem; width:100%;">
+              <button class="btn btn-danger" data-ui-click="h9" style="justify-content:flex-start; padding:0.75rem 1rem; width:100%;">
                 🗑 <div style="text-align:left;"><div style="font-weight:600;">Clear Current Profile Data</div><div style="font-size:0.7rem; color:var(--text-dim); font-weight:400;">Wipes "${this.escapeHtml(this.activeProfile)}" — cannot be undone</div></div>
               </button>
             </div>
@@ -729,7 +646,7 @@ class MoneyTrackerApp {
         const picker = (key, label, hint) => `
           <div style="display:flex; align-items:center; gap:0.75rem; padding:0.5rem 0; border-bottom:1px solid var(--border-subtle);">
             <input type="color" id="theme_${key}" value="${theme[key]}"
-                   oninput="app.previewThemeColor('${key}', this.value)"
+                   data-ui-input="h0" data-ui-value="${this.escapeHtml(key)}"
                    style="width:44px; height:32px; padding:0; border:1px solid var(--border-subtle); border-radius:6px; cursor:pointer; background:transparent;">
             <div style="flex:1; min-width:0;">
               <div style="font-weight:600; font-size:0.85rem;">${label}</div>
@@ -762,7 +679,7 @@ class MoneyTrackerApp {
             ${picker('textDim', 'Dim Text', 'Tertiary')}
           </div>
           <div style="display:flex; gap:0.5rem; justify-content:flex-end; border-top:1px solid var(--border-subtle); padding-top:1rem;">
-            <button class="btn btn-sm" onclick="app.resetTheme()">↺ Reset to Defaults</button>
+            <button class="btn btn-sm" data-ui-click="h10">↺ Reset to Defaults</button>
           </div>
         `;
       }
@@ -1029,7 +946,7 @@ class MoneyTrackerApp {
       if (t.status === 'estimated' && t.groupId) {
         if (seen.has(t.groupId)) continue;
         seen.add(t.groupId);
-        out.push({ ...t, id: `${t.groupId}_template`, isTemplate: true });
+        out.push({ ...t, id: `${this.escapeHtml(t.groupId)}_template`, isTemplate: true });
       } else {
         const c = { ...t };
         delete c.isTemplate;
@@ -1152,11 +1069,11 @@ class MoneyTrackerApp {
     <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-base); padding:0.75rem 0.9rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-bottom:0.5rem; gap:0.5rem;">
       <div style="min-width:0; flex:1;">
         <div style="font-weight:600; font-size:0.9rem;">${this.escapeHtml(tx.description)}</div>
-        <div style="font-size:0.75rem; color:var(--text-dim);">Due: ${tx.date}</div>
+        <div style="font-size:0.75rem; color:var(--text-dim);">Due: ${this.escapeHtml(tx.date)}</div>
       </div>
       <div style="display:flex; align-items:center; gap:0.5rem; flex-shrink:0;">
         <span class="mono" style="font-size:0.9rem; font-weight:700; color:var(--accent-negative);">$${Math.abs(tx.amount).toFixed(2)}</span>
-        <button class="btn btn-sm btn-primary" onclick="app.closeModal(); app.openRecurringReminderModal('${tx.id}')">Review</button>
+        <button class="btn btn-sm btn-primary" data-ui-click="h11" data-ui-value="${this.escapeHtml(tx.id)}">Review</button>
       </div>
     </div>
   `).join('');
@@ -1191,11 +1108,11 @@ class MoneyTrackerApp {
         <div class="modal" style="max-width:480px;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
             <h2 style="font-size:1.2rem; font-weight:700;">🔔 Upcoming Bill Reminder</h2>
-            <button class="btn btn-sm" data-action="closeModal" onclick="app.dismissReminder('${tx.id}')">✕</button>
+            <button class="btn btn-sm" data-action="closeModal" data-ui-click="h12" data-ui-value="${this.escapeHtml(tx.id)}">✕</button>
           </div>
           
           <p style="font-size:0.9rem; color:var(--text-main); margin-bottom:0.5rem; line-height:1.4;">
-            <strong>${this.escapeHtml(tx.description)}</strong> is due on <strong>${tx.date}</strong>.
+            <strong>${this.escapeHtml(tx.description)}</strong> is due on <strong>${this.escapeHtml(tx.date)}</strong>.
           </p>
           
           <div style="background:var(--bg-base); padding:1rem; border-radius:var(--radius-sm); margin-bottom:1rem;">
@@ -1205,15 +1122,15 @@ class MoneyTrackerApp {
             ${guessStr && guessStr !== currentAmount ? `
               <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.5rem; display:flex; justify-content:space-between; align-items:center;">
                 <span>Average of last 3: <strong>$${guessStr}</strong></span>
-                <button class="btn btn-sm" onclick="document.getElementById('reminderNewAmount').value = '${guessStr}'" style="padding:2px 6px; font-size:0.7rem;">Use Guess</button>
+                <button class="btn btn-sm" data-ui-click="h13" data-ui-value="${this.escapeHtml(guessStr)}" style="padding:2px 6px; font-size:0.7rem;">Use Guess</button>
               </div>
             ` : ''}
           </div>
 
           <div style="display:flex; flex-direction:column; gap:0.5rem;">
-            <button class="btn btn-primary" onclick="app.handleReminderAction('${tx.id}', 'future')">Save & Update Forever</button>
-            <button class="btn" onclick="app.handleReminderAction('${tx.id}', 'once')">Change This Time Only</button>
-            <button class="btn btn-sm" style="background:transparent; border:none; color:var(--text-muted);" onclick="app.dismissReminder('${tx.id}')">Ignore this reminder</button>
+            <button class="btn btn-primary" data-ui-click="h14" data-ui-value="${this.escapeHtml(tx.id)}">Save & Update Forever</button>
+            <button class="btn" data-ui-click="h15" data-ui-value="${this.escapeHtml(tx.id)}">Change This Time Only</button>
+            <button class="btn btn-sm" style="background:transparent; border:none; color:var(--text-muted);" data-ui-click="h12" data-ui-value="${this.escapeHtml(tx.id)}">Ignore this reminder</button>
           </div>
         </div>
       </div>
@@ -1265,29 +1182,8 @@ class MoneyTrackerApp {
 
   init() {
     if (window.location.hash.startsWith('#import=')) {
-      try {
-        const encoded = window.location.hash.replace('#import=', '');
-        const decoded = decodeURIComponent(escape(atob(encoded)));
-        const parsed = JSON.parse(decoded);
-
-        // Generate a unique profile name
-        const newName = `Shared (${new Date().toLocaleDateString()})`;
-        const profiles = this.loadProfiles();
-        profiles[newName] = { state: parsed, savedAt: new Date().toISOString() };
-
-        this.saveProfiles(profiles);
-        this.activeProfile = newName;
-        this.state = parsed;
-        localStorage.setItem('MONEY_TRACKER_ACTIVE_PROFILE', newName);
-
-        // Clear the URL hash so it looks clean
-        window.history.replaceState(null, null, window.location.pathname);
-
-        setTimeout(() => this.showToast('✅ Profile imported from Magic Link!'), 500);
-      } catch (e) {
-        console.error('Magic link failed:', e);
-        setTimeout(() => this.showToast('❌ Failed to read Magic Link'), 500);
-      }
+      history.replaceState(null, '', location.pathname + location.search);
+      setTimeout(() => this.showToast('For privacy, import a backup file instead of a profile link.'), 500);
     }
     this.expandRecurringTemplates();
     this.applyTheme({ ...DEFAULT_THEME, ...this.theme });
@@ -1320,7 +1216,7 @@ class MoneyTrackerApp {
           this.switchTab(actionEl.dataset.tab);
           return;
         }
-        if (typeof this[action] === 'function') {
+        if (MONEY_UI_ACTIONS.has(action) && typeof this[action] === 'function') {
           e.preventDefault();
           this[action](actionEl);
         }
@@ -1445,13 +1341,13 @@ class MoneyTrackerApp {
 
         <div id="dashHero" style="margin-bottom:1.25rem;"></div>
 
-        <div class="stat-header" id="dashboardStats"></div>
+        <div class="stat-header" id="dashboardStats"></div><section id="moneyMonthly" class="card money-monthly" aria-label="Monthly cash flow"></section>
         
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; margin-top:1.5rem; flex-wrap:wrap; gap:0.5rem;">
           <h2 style="font-size:1.1rem; font-weight:700; margin:0;">Overview</h2>
           <div style="display:flex; align-items:center; gap:0.5rem;">
             <span style="font-size:0.8rem; color:var(--text-muted);">Timeframe:</span>
-            <select id="dashBillRange" onchange="app.updateDashBillRange(this.value)" style="width:auto; min-width:130px; padding:0.35rem 0.5rem; font-size:0.8rem; border-radius:var(--radius-sm); background:var(--bg-base); color:var(--text-main); border:1px solid var(--border-subtle);">
+            <select id="dashBillRange" data-ui-change="h0" style="width:auto; min-width:130px; padding:0.35rem 0.5rem; font-size:0.8rem; border-radius:var(--radius-sm); background:var(--bg-base); color:var(--text-main); border:1px solid var(--border-subtle);">
               <option value="7" ${this.upcomingBillsRange === 7 ? 'selected' : ''}>Next / Past 1 Week</option>
               <option value="14" ${this.upcomingBillsRange === 14 ? 'selected' : ''}>Next / Past 2 Weeks</option>
               <option value="21" ${this.upcomingBillsRange === 21 ? 'selected' : ''}>Next / Past 3 Weeks</option>
@@ -1464,7 +1360,7 @@ class MoneyTrackerApp {
         <div style="display:flex; flex-wrap:wrap; gap:1.5rem;">
           
           <!-- UPCOMING BILLS CARD -->
-          <div class="card" style="flex:1; min-width:320px; display:flex; flex-direction:column;">
+          <div class="card" style="flex:1; min-width:min(100%, 320px); display:flex; flex-direction:column;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
               <h3 style="font-size:1rem; font-weight:600; margin:0;">Upcoming Bills</h3>
               <button class="btn btn-sm" data-action="switchTab" data-tab="calendar">Calendar</button>
@@ -1473,7 +1369,7 @@ class MoneyTrackerApp {
           </div>
 
           <!-- RECENT ACTIVITY CARD -->
-          <div class="card" style="flex:1; min-width:320px; display:flex; flex-direction:column;">
+          <div class="card" style="flex:1; min-width:min(100%, 320px); display:flex; flex-direction:column;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
               <h3 style="font-size:1rem; font-weight:600;">Recent Activity</h3>
               <button class="btn btn-sm" data-action="switchTab" data-tab="checking">View All</button>
@@ -1482,7 +1378,7 @@ class MoneyTrackerApp {
           </div>
 
           <!-- TOP VAULTS CARD -->
-          <div class="card" style="flex:1; min-width:320px; display:flex; flex-direction:column;">
+          <div class="card" style="flex:1; min-width:min(100%, 320px); display:flex; flex-direction:column;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
               <h3 style="font-size:1rem; font-weight:600;">Top Vaults</h3>
               <button class="btn btn-sm" data-action="switchTab" data-tab="savings">Savings</button>
@@ -1494,7 +1390,7 @@ class MoneyTrackerApp {
           <div class="card" style="flex-basis:100%; width:100%;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
               <h3 style="font-size:1rem; font-weight:600;">Spending by Category</h3>
-              <select id="dashSpendingRange" onchange="app.onDashSpendingChange(this.value)"
+              <select id="dashSpendingRange" data-ui-change="h1"
                 style="width:auto; min-width:150px; padding:0.25rem 0.5rem; font-size:0.75rem; border-radius:var(--radius-sm); background:var(--bg-base); color:var(--text-main); border:1px solid var(--border-subtle);">
                 <option value="last_month">Last Month</option>
                 <option value="last_week">Last Week</option>
@@ -1502,7 +1398,7 @@ class MoneyTrackerApp {
                 <option value="week_avg">Weekly Average</option>
               </select>
             </div>
-            <div style="display:grid; grid-template-columns:minmax(200px,280px) 1fr; gap:1.25rem; align-items:center;">
+            <div class="money-donut-layout">
               <canvas id="dashCategoryDonut" height="220" style="width:100%; display:block;"></canvas>
               <div id="dashCategoryLegend" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap:0.4rem;"></div>
             </div>
@@ -1513,6 +1409,7 @@ class MoneyTrackerApp {
   }
 
   renderDashboardView() {
+    renderMoneyMonthly(this);
     const hero = this.getSafeToSpend(7, this.safeToSpendMode);
     const heroEl = document.getElementById('dashHero');
     if (heroEl) {
@@ -1525,7 +1422,7 @@ class MoneyTrackerApp {
           <div>
             <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
               <div class="stat-label" style="font-size:0.7rem; letter-spacing:0.1em; margin:0;">SAFE TO SPEND · ${hero.daysLabel}</div>
-              <select onchange="app.updateSafeToSpendMode(this.value)" style="background:transparent; border:1px solid ${toneBorder}; color:${toneColor}; font-size:0.65rem; padding:2px 6px; border-radius:4px; cursor:pointer; outline:none;">
+              <select data-ui-change="h2" style="background:transparent; border:1px solid ${toneBorder}; color:${toneColor}; font-size:0.65rem; padding:2px 6px; border-radius:4px; cursor:pointer; outline:none;">
                 <option value="paycheck" ${this.safeToSpendMode === 'paycheck' ? 'selected' : ''}>Till Paycheck</option>
                 <option value="7days" ${this.safeToSpendMode === '7days' ? 'selected' : ''}>7 Days</option>
               </select>
@@ -1553,7 +1450,7 @@ class MoneyTrackerApp {
       targetDate.setDate(today.getDate() + days);
 
       const upcoming = this.state.transactions.filter(t => {
-        if (t.status !== 'estimated' || t.deletedAt) return false;
+        if (t.status !== 'estimated' || t.deletedAt || t.account !== 'CHECKING') return false;
         const txDate = new Date(t.date + 'T00:00:00');
         return txDate >= today && txDate <= targetDate;
       });
@@ -1576,7 +1473,7 @@ class MoneyTrackerApp {
       </div>
       
       <div class="stat-card" style="border-color: rgba(0, 229, 255, 0.3); background: linear-gradient(180deg, rgba(0,229,255,0.05) 0%, var(--bg-surface) 100%);">
-        <div class="stat-label" style="margin-bottom:0.5rem;">Projected Cash Flow</div>
+        <div class="stat-label" style="margin-bottom:0.5rem;">Projected Checking Balance</div>
         
         <div style="display:flex; justify-content:space-between; margin-bottom:0.25rem; align-items:center;">
            <span style="font-size:0.8rem; color:var(--text-muted);">Next 7 Days</span>
@@ -1619,11 +1516,11 @@ class MoneyTrackerApp {
           <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-base); padding:0.6rem 0.85rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-bottom:0.5rem;">
             <div style="min-width:0; flex:1;">
               <div style="font-weight:600; font-size:0.85rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(t.nickname || t.description)}</div>
-              <div style="font-size:0.7rem; color:var(--text-dim);">${t.date}</div>
+              <div style="font-size:0.7rem; color:var(--text-dim);">${this.escapeHtml(t.date)}</div>
             </div>
             <div style="display:flex; align-items:center; gap:0.5rem; flex-shrink:0;">
               <span class="mono" style="font-weight:700; color:var(--accent-negative);">-$${Math.abs(t.amount).toFixed(2)}</span>
-              <button class="btn btn-sm" onclick="app.markBillAsPaid('${t.id}')" style="padding: 2px 6px; font-size: 11px; background: rgba(0,255,157,0.1); border-color: var(--accent-positive); color: var(--accent-positive);" title="Mark as Paid">✅</button>
+              <button class="btn btn-sm" data-ui-click="h16" data-ui-value="${this.escapeHtml(t.id)}" style="padding: 2px 6px; font-size: 11px; background: rgba(0,255,157,0.1); border-color: var(--accent-positive); color: var(--accent-positive);" title="Mark as Paid">✅</button>
             </div>
           </div>
         `).join('');
@@ -1652,7 +1549,7 @@ class MoneyTrackerApp {
           <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-base); padding:0.6rem 0.85rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-bottom:0.5rem;">
             <div style="min-width:0;">
               <div style="font-weight:600; font-size:0.85rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(t.nickname || t.description)}</div>
-              <div style="font-size:0.7rem; color:var(--text-dim);">${t.date} · ${this.escapeHtml(t.category)}</div>
+              <div style="font-size:0.7rem; color:var(--text-dim);">${this.escapeHtml(t.date)} · ${this.escapeHtml(t.category)}</div>
             </div>
             <span class="mono" style="font-weight:700; color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'};">$${parseFloat(t.amount).toFixed(2)}</span>
           </div>
@@ -1882,7 +1779,7 @@ class MoneyTrackerApp {
 
   tplPaycheck() {
     const stateOpts = this.state.taxStates.map(s =>
-      `<option value="${s.code}" ${s.code === this.state.selectedState ? 'selected' : ''}>${this.escapeHtml(s.name)} (${s.code})</option>`
+      `<option value="${this.escapeHtml(s.code)}" ${s.code === this.state.selectedState ? 'selected' : ''}>${this.escapeHtml(s.name)} (${this.escapeHtml(s.code)})</option>`
     ).join('');
     return `
     <section class="view-container active">
@@ -1890,10 +1787,10 @@ class MoneyTrackerApp {
         <div class="card">
           <h3 style="font-size:1rem; font-weight:600; margin-bottom:1rem;">Income Details</h3>
           <div style="display:flex; flex-direction:column; gap:0.75rem;">
-            <div><label class="stat-label">Hourly Rate ($)</label><input type="number" id="payHourlyRate" value="17" oninput="app.debouncedPaycheck()"></div>
-            <div><label class="stat-label">Hours per Week</label><input type="number" id="payHours" value="40" oninput="app.debouncedPaycheck()"></div>
-            <div><label class="stat-label">Days per Week</label><input type="number" id="payDays" value="5" oninput="app.debouncedPaycheck()"></div>
-            <div><label class="stat-label">Weeks per Year</label><input type="number" id="payWeeks" value="52" oninput="app.debouncedPaycheck()"></div>
+            <div><label class="stat-label">Hourly Rate ($)</label><input type="number" id="payHourlyRate" value="17" data-ui-input="h1"></div>
+            <div><label class="stat-label">Hours per Week</label><input type="number" id="payHours" value="40" data-ui-input="h1"></div>
+            <div><label class="stat-label">Days per Week</label><input type="number" id="payDays" value="5" data-ui-input="h1"></div>
+            <div><label class="stat-label">Weeks per Year</label><input type="number" id="payWeeks" value="52" data-ui-input="h1"></div>
           </div>
         </div>
         <div class="card">
@@ -1906,8 +1803,8 @@ class MoneyTrackerApp {
                 <button class="btn btn-sm" data-action="openTaxBracketModal" title="Manage state tax brackets">⚙️</button>
               </div>
             </div>
-            <div><label class="stat-label">Federal Tax Rate (%)</label><input type="number" id="payFederalRate" value="12" oninput="app.debouncedPaycheck()"></div>
-            <div><label class="stat-label">Monthly Benefits Cost ($)</label><input type="number" id="payBenefits" value="0" oninput="app.debouncedPaycheck()"></div>
+            <div><label class="stat-label">Federal Tax Rate (%)</label><input type="number" id="payFederalRate" value="12" data-ui-input="h1"></div>
+            <div><label class="stat-label">Monthly Benefits Cost ($)</label><input type="number" id="payBenefits" value="0" data-ui-input="h1"></div>
           </div>
         </div>
       </div>
@@ -1916,7 +1813,7 @@ class MoneyTrackerApp {
           <h3 style="font-size:1rem; font-weight:600;">Paycheck Summary</h3>
           <div style="display:flex; gap:0.5rem; align-items:center;">
             <label class="stat-label" style="margin:0;">Period</label>
-            <select id="payPeriod" onchange="app.calculatePaycheck()" style="width:auto; min-width:130px;">
+            <select id="payPeriod" data-ui-change="h3" style="width:auto; min-width:130px;">
               <option value="weekly">Weekly</option>
               <option value="biweekly" selected>Bi-Weekly</option>
               <option value="monthly">Monthly</option>
@@ -1977,13 +1874,13 @@ class MoneyTrackerApp {
         </div>
         <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:0.75rem;">
           <div><label class="stat-label">AVG INCOME</label>
-            <div class="input-currency-wrapper"><span>$</span><input type="number" id="fcAvgIncome" value="0.00" step="0.01" oninput="app.debouncedForecaster()"></div>
+            <div class="input-currency-wrapper"><span>$</span><input type="number" id="fcAvgIncome" value="0.00" step="0.01" data-ui-input="h2"></div>
           </div>
           <div><label class="stat-label">FIXED EXPENSES</label>
-            <div class="input-currency-wrapper"><span>$</span><input type="number" id="fcAvgFixed" value="0.00" step="0.01" oninput="app.debouncedForecaster()"></div>
+            <div class="input-currency-wrapper"><span>$</span><input type="number" id="fcAvgFixed" value="0.00" step="0.01" data-ui-input="h2"></div>
           </div>
           <div><label class="stat-label">FLEXIBLE SPENDING</label>
-            <div class="input-currency-wrapper"><span>$</span><input type="number" id="fcAvgVariable" value="0.00" step="0.01" oninput="app.debouncedForecaster()"></div>
+            <div class="input-currency-wrapper"><span>$</span><input type="number" id="fcAvgVariable" value="0.00" step="0.01" data-ui-input="h2"></div>
           </div>
         </div>
       </div>
@@ -2018,17 +1915,17 @@ class MoneyTrackerApp {
             <h3 style="font-size:1rem; font-weight:600; margin-bottom:1rem;">Simulation Parameters</h3>
             <div style="display:flex; flex-direction:column; gap:0.75rem;">
               <div><label class="stat-label">Starting Balance Source</label>
-                <select id="apySource" onchange="app.updateApySource()">
+                <select id="apySource" data-ui-change="h4">
                   <option value="VAULTS">Vault Total</option>
                   <option value="CHECKING">Checking Available</option>
                   <option value="CUSTOM">Custom Amount</option>
                 </select>
               </div>
-              <div><label class="stat-label">Principal Amount ($)</label><input type="number" id="apyPrincipal" value="1119.74" oninput="app.debouncedAPY()"></div>
-              <div><label class="stat-label">Annual Percentage Yield (APY %)</label><input type="number" step="0.01" id="apyRate" value="3.30" oninput="app.debouncedAPY()"></div>
-              <div><label class="stat-label">Monthly Deposit ($)</label><input type="number" id="apyMonthly" value="200" oninput="app.debouncedAPY()"></div>
-              <div><label class="stat-label">Monthly Withdrawal ($)</label><input type="number" id="apyWithdrawal" value="0" oninput="app.debouncedAPY()"></div>
-              <div><label class="stat-label">Time Horizon (Years)</label><input type="number" id="apyYears" value="5" min="1" max="30" oninput="app.debouncedAPY()"></div>
+              <div><label class="stat-label">Principal Amount ($)</label><input type="number" id="apyPrincipal" value="1119.74" data-ui-input="h3"></div>
+              <div><label class="stat-label">Annual Percentage Yield (APY %)</label><input type="number" step="0.01" id="apyRate" value="3.30" data-ui-input="h3"></div>
+              <div><label class="stat-label">Monthly Deposit ($)</label><input type="number" id="apyMonthly" value="200" data-ui-input="h3"></div>
+              <div><label class="stat-label">Monthly Withdrawal ($)</label><input type="number" id="apyWithdrawal" value="0" data-ui-input="h3"></div>
+              <div><label class="stat-label">Time Horizon (Years)</label><input type="number" id="apyYears" value="5" min="1" max="30" data-ui-input="h3"></div>
             </div>
           </div>
           <div class="card">
@@ -2203,9 +2100,9 @@ class MoneyTrackerApp {
       : `<div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:400px;" title="${this.escapeHtml(t.description)}">${this.escapeHtml(t.description)}</div>`;
 
     if (isPending) {
-      return `<tr data-tx-row="${t.id}">
+      return `<tr data-tx-row="${this.escapeHtml(t.id)}">
       <td></td>
-      <td class="mono">${t.date}</td>
+      <td class="mono">${this.escapeHtml(t.date)}</td>
       <td>${dn}</td>
       <td><span style="font-size:0.75rem; color:var(--text-muted)">${this.escapeHtml(t.category || '—')}</span></td>
       <td><span style="font-size:0.75rem; color:var(--text-muted)">${flow}</span></td>
@@ -2215,27 +2112,27 @@ class MoneyTrackerApp {
       <td></td>
       <td style="text-align:center;">
         <div style="display:flex; gap:8px; justify-content:center; align-items:center;">
-          <button class="btn btn-sm" data-action="clearPendingItem" data-tx-id="${t.id}" style="padding: 4px 10px; font-size: 14px; background:rgba(0,255,157,0.1); border-color:var(--accent-positive); color:var(--accent-positive);" title="Mark as Posted">✅</button>
-          <button class="btn btn-sm" data-action="hardDeletePending" data-tx-id="${t.id}" style="padding: 4px 10px; font-size: 14px; background:transparent; border:none; color:var(--accent-negative);" title="Delete permanently">✕</button>
+          <button class="btn btn-sm" data-action="clearPendingItem" data-tx-id="${this.escapeHtml(t.id)}" style="padding: 4px 10px; font-size: 14px; background:rgba(0,255,157,0.1); border-color:var(--accent-positive); color:var(--accent-positive);" title="Mark as Posted">✅</button>
+          <button class="btn btn-sm" data-action="hardDeletePending" data-tx-id="${this.escapeHtml(t.id)}" style="padding: 4px 10px; font-size: 14px; background:transparent; border:none; color:var(--accent-negative);" title="Delete permanently">✕</button>
         </div>
       </td>
     </tr>`;
     }
 
     const catOpts = CATEGORIES.map(c => `<option value="${c}" ${t.category === c ? 'selected' : ''}>${c}</option>`).join('');
-    return `<tr data-tx-row="${t.id}">
-    <td><input type="checkbox" data-row-checkbox="${t.id}" ${this.selectedRows.has(t.id) ? 'checked' : ''}></td>
-    <td class="mono">${t.date}</td>
+    return `<tr data-tx-row="${this.escapeHtml(t.id)}">
+    <td><input type="checkbox" data-row-checkbox="${this.escapeHtml(t.id)}" ${this.selectedRows.has(t.id) ? 'checked' : ''}></td>
+    <td class="mono">${this.escapeHtml(t.date)}</td>
     <td>${dn}</td>
     <td title="Manually changing this will lock the row from auto-rules."><div class="cat-select-wrapper" style="--cat-bg:${colors.bg}; --cat-color:${colors.color}; --cat-border:${colors.border}; --cat-glow:${colors.glow};">
-      <select class="cat-select" data-tx-id="${t.id}">${catOpts}</select>
+      <select class="cat-select" data-tx-id="${this.escapeHtml(t.id)}">${catOpts}</select>
     </div></td>
     <td><span style="font-size:0.75rem; color:var(--text-muted)">${flow}</span></td>
     <td class="mono" style="color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'}">$${(parseFloat(t.amount) || 0).toFixed(2)}</td>
     <td class="mono">$${(parseFloat(t.balance) || 0).toFixed(2)}</td>
     <td style="text-align:center;"><span class="badge badge-posted" title="Transaction has cleared.">${t.status || 'POSTED'}</span></td>
-    <td style="cursor:pointer; text-align:center; font-size:1.2rem;" data-toggle-lock="${t.id}" title="${t.locked ? 'Unlock to allow auto-rules to update this row' : 'Lock to prevent auto-rules from overwriting your manual changes'}">${t.locked ? '🔒' : '🔓'}</td>
-    <td style="cursor:pointer; text-align:center; color:var(--text-muted); font-size:1.2rem;" data-action="softDeleteTransaction" data-tx-id="${t.id}" title="Move to Trash">🗑</td>
+    <td style="cursor:pointer; text-align:center; font-size:1.2rem;" data-toggle-lock="${this.escapeHtml(t.id)}" title="${t.locked ? 'Unlock to allow auto-rules to update this row' : 'Lock to prevent auto-rules from overwriting your manual changes'}">${t.locked ? '🔒' : '🔓'}</td>
+    <td style="cursor:pointer; text-align:center; color:var(--text-muted); font-size:1.2rem;" data-action="softDeleteTransaction" data-tx-id="${this.escapeHtml(t.id)}" title="Move to Trash">🗑</td>
   </tr>`;
   }
 
@@ -2279,8 +2176,8 @@ class MoneyTrackerApp {
               </div>
               <div style="display:flex; align-items:center; gap:0.5rem; flex-shrink:0;">
                 <span class="mono" style="font-size:1rem; font-weight:700; background:var(--bg-base); padding:0.3rem 0.75rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); min-width:90px; text-align:right;">$${(parseFloat(v.balance) || 0).toFixed(2)}</span>
-                <button class="btn btn-sm" data-action="openVaultTransferModal" data-vault-id="${v.id}" title="Transfer money into this vault">💸</button>
-                <button class="btn btn-sm" data-action="openEditVaultModal" data-vault-id="${v.id}" title="Edit vault name or balance">⚙️</button>
+                <button class="btn btn-sm" data-action="openVaultTransferModal" data-vault-id="${this.escapeHtml(v.id)}" title="Transfer money into this vault">💸</button>
+                <button class="btn btn-sm" data-action="openEditVaultModal" data-vault-id="${this.escapeHtml(v.id)}" title="Edit vault name or balance">⚙️</button>
               </div>
             </div>`).join('');
       }
@@ -2294,7 +2191,7 @@ class MoneyTrackerApp {
     const items = this.getFilteredTransactions('SAVINGS').slice(0, 200);
     tbody.innerHTML = items.map(t => `
       <tr>
-        <td class="mono">${t.date}</td>
+        <td class="mono">${this.escapeHtml(t.date)}</td>
         <td>${this.escapeHtml(t.nickname || t.description)}</td>
         <td>${this.escapeHtml(t.category)}</td>
         <td class="mono" style="color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'}">$${(parseFloat(t.amount) || 0).toFixed(2)}</td>
@@ -2781,14 +2678,15 @@ class MoneyTrackerApp {
       txs.forEach(tx => {
         const parsedBal = parseFloat(tx.balance);
         // If the bank gave us a balance (and it's not 0), trust it and snap to it.
-        const hasBankBal = tx.balance !== undefined && !isNaN(parsedBal) && parsedBal !== 0;
+        const hasBankBal = Number.isFinite(parsedBal) && (tx.balanceSource === 'bank' || (tx.balanceSource == null && parsedBal !== 0));
 
         if (hasBankBal) {
           running = parsedBal;
         } else {
           // No bank balance provided, so we calculate it from the previous running total
           running += (parseFloat(tx.amount) || 0);
-          tx.balance = running; // Save it so the table shows it
+          tx.balance = running;
+          tx.balanceSource = 'calculated';
         }
       });
     });
@@ -3223,10 +3121,10 @@ class MoneyTrackerApp {
                 
                 ${t.status !== 'estimated' ? `
                   <!-- REPEAT BUTTON FOR POSTED ITEMS -->
-                  <button class="btn btn-sm" data-action="makeTransactionRecurring" data-tx-id="${t.id}" style="padding: 0 6px; height: 22px; font-size: 11px; background: rgba(0,229,255,0.1); border-color: var(--accent-primary); color: var(--accent-primary);" title="Make this a recurring bill">🔁</button>
+                  <button class="btn btn-sm" data-action="makeTransactionRecurring" data-tx-id="${this.escapeHtml(t.id)}" style="padding: 0 6px; height: 22px; font-size: 11px; background: rgba(0,229,255,0.1); border-color: var(--accent-primary); color: var(--accent-primary);" title="Make this a recurring bill">🔁</button>
                 ` : `
                   <!-- MARK PAID BUTTON FOR ESTIMATED ITEMS -->
-                  <button class="btn btn-sm" onclick="app.markBillAsPaid('${t.id}')" style="padding: 0 6px; height: 22px; font-size: 11px; background: rgba(0,255,157,0.1); border-color: var(--accent-positive); color: var(--accent-positive);" title="Mark as Paid">✅</button>
+                  <button class="btn btn-sm" data-ui-click="h16" data-ui-value="${this.escapeHtml(t.id)}" style="padding: 0 6px; height: 22px; font-size: 11px; background: rgba(0,255,157,0.1); border-color: var(--accent-positive); color: var(--accent-positive);" title="Mark as Paid">✅</button>
                 `}
               </div>
               <span class="badge badge-posted">${this.escapeHtml(t.category || '—')}</span>
@@ -3342,7 +3240,7 @@ class MoneyTrackerApp {
                   <span class="mono" style="font-weight:700; font-size:1.05rem; color:var(--accent-negative);">
                     $${bal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
-                  <button class="btn btn-sm" data-action="openEditLoanModal" data-loan-id="${l.id}">⚙️</button>
+                  <button class="btn btn-sm" data-action="openEditLoanModal" data-loan-id="${this.escapeHtml(l.id)}">⚙️</button>
                 </div>
               </div>
               <div style="background:var(--bg-base); border:1px solid var(--border-subtle); border-radius:var(--radius-sm); padding:0.6rem 0.75rem; font-size:0.8rem;">
@@ -3379,8 +3277,8 @@ class MoneyTrackerApp {
     return `
       <div style="margin-bottom:1rem;">
         <label class="stat-label">Loan</label>
-        <select id="simLoanSelect" onchange="app.onSimLoanChange()">
-          ${loans.map(l => `<option value="${l.id}">${this.escapeHtml(l.name)} — $${(parseFloat(l.balance) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</option>`).join('')}
+        <select id="simLoanSelect" data-ui-change="h5">
+          ${loans.map(l => `<option value="${this.escapeHtml(l.id)}">${this.escapeHtml(l.name)} — $${(parseFloat(l.balance) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</option>`).join('')}
         </select>
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
@@ -3389,14 +3287,14 @@ class MoneyTrackerApp {
             <span>P&amp;I Payment ($)</span>
             <button type="button" class="btn btn-sm"
                     style="padding:2px 8px; font-size:10px; line-height:1;"
-                    onclick="app.autoCalcPI()"
+                    data-ui-click="h17"
                     title="Recalculate from balance, rate & term">Auto</button>
           </label>
-          <input type="number" id="simMinPayment" value="0" oninput="app.markPIManual()">
+          <input type="number" id="simMinPayment" value="0" data-ui-input="h4">
         </div>
         <div>
           <label class="stat-label">Extra Payment ($)</label>
-          <input type="number" id="simExtraPayment" value="0" oninput="app.debouncedDebtSim()">
+          <input type="number" id="simExtraPayment" value="0" data-ui-input="h5">
         </div>
       </div>
       <div style="font-size:0.7rem; color:var(--text-dim); margin-top:0.5rem; line-height:1.4;">
@@ -3764,7 +3662,7 @@ class MoneyTrackerApp {
       <div class="modal-overlay active">
         <div class="modal" style="max-width:520px;">
           <h2 style="font-size:1.2rem; font-weight:700; margin-bottom:1rem;">${isEdit ? 'Edit Loan' : 'Add New Loan'}</h2>
-          <input type="hidden" id="editLoanId" value="${l.id}">
+          <input type="hidden" id="editLoanId" value="${this.escapeHtml(l.id)}">
           <div style="display:flex; flex-direction:column; gap:0.85rem;">
             <div>
               <label class="stat-label">Loan Name</label>
@@ -3833,7 +3731,7 @@ class MoneyTrackerApp {
             <div>
               <label class="stat-label">Payment Filters (Matches Transactions)</label>
               <div style="position: relative; margin-bottom: 0.5rem;">
-                <input type="text" id="loanFilterSearch" placeholder="Search bills..." oninput="app.filterLoanBills()" style="padding-left: 2rem; border-color: var(--border-glow);">
+                <input type="text" id="loanFilterSearch" placeholder="Search bills..." data-ui-input="h6" style="padding-left: 2rem; border-color: var(--border-glow);">
                 <span style="position: absolute; left: 0.75rem; top: 50%; transform: translateY(-50%); opacity: 0.5; font-size: 0.9rem;">🔍</span>
               </div>
               <div id="loanBillList" style="max-height: 160px; overflow-y: auto; background: var(--bg-base); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 0.25rem 0.5rem;">
@@ -4059,8 +3957,8 @@ class MoneyTrackerApp {
           <div style="display:grid; grid-template-columns: 1fr auto; gap:0.5rem; margin-bottom:1rem;">
             <div>
               <label class="stat-label">Select State</label>
-              <select id="tbStateSelect" onchange="app.loadBracketEditor(this.value)">
-                ${states.map(s => `<option value="${s.code}" ${s.code === selected ? 'selected' : ''}>${this.escapeHtml(s.name)} (${s.code})</option>`).join('')}
+              <select id="tbStateSelect" data-ui-change="h6">
+                ${states.map(s => `<option value="${this.escapeHtml(s.code)}" ${s.code === selected ? 'selected' : ''}>${this.escapeHtml(s.name)} (${this.escapeHtml(s.code)})</option>`).join('')}
               </select>
             </div>
             <div style="display:flex; align-items:flex-end;">
@@ -4350,8 +4248,8 @@ class MoneyTrackerApp {
           <div class="mono" style="font-size:0.8rem; color:${impactColor}; margin-top:4px;">${impactStr}</div>
         </div>
         <div style="display:flex; gap:0.35rem; align-items:center; flex-shrink:0;">
-          <button class="scenario-toggle-btn ${s.active ? 'active' : ''}" data-action="toggleScenario" data-scenario-id="${s.id}">${s.active ? 'ON' : 'OFF'}</button>
-          <button class="btn btn-sm" data-action="openEditScenarioModal" data-scenario-id="${s.id}">⚙️</button>
+          <button class="scenario-toggle-btn ${s.active ? 'active' : ''}" data-action="toggleScenario" data-scenario-id="${this.escapeHtml(s.id)}">${s.active ? 'ON' : 'OFF'}</button>
+          <button class="btn btn-sm" data-action="openEditScenarioModal" data-scenario-id="${this.escapeHtml(s.id)}">⚙️</button>
         </div>
       </div>`;
       }).join('');
@@ -4737,10 +4635,10 @@ class MoneyTrackerApp {
         const cfg = CATEGORY_COLORS[cat] || CATEGORY_COLORS['Other'];
         const pct = ((val / grand) * 100).toFixed(1);
         return `<div class="legend-item" 
-                     onmouseenter="app.showLegendTooltip(event, '${cat}')" 
-                     onmouseleave="app.hideLegendTooltip()">
+                     data-ui-mouseenter="h0" data-ui-value="${this.escapeHtml(cat)}"
+                     data-ui-mouseleave="h0">
           <span style="width:8px;height:8px;border-radius:50%;background:${cfg.color};flex-shrink:0;"></span>
-          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${cat}</span>
+          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escapeHtml(cat)}</span>
           <span style="margin-left:auto;color:var(--text-muted);white-space:nowrap;">$${val.toFixed(0)} <span style="font-size:0.62rem;color:var(--text-dim);">(${pct}%)</span></span>
         </div>`;
       }).join('');
@@ -5252,7 +5150,7 @@ class MoneyTrackerApp {
           </div>
           <input type="file" id="csvInput" multiple accept=".csv" style="display:none">
           <div style="margin-top:1rem; background:var(--bg-base); padding:0.75rem; border-radius:var(--radius-sm); font-size:0.8rem; color:var(--text-muted);">
-            <strong>🤖 Smart Import:</strong> The app will automatically route files to Checking or Savings based on the filename (e.g., <em>"checking.csv"</em> or <em>"savings.csv"</em>).
+            Choose Checking or Savings for each file before importing.
           </div>
           <div id="importPreview" style="margin-top:1rem;"></div>
           <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:1.5rem;">
@@ -5269,125 +5167,78 @@ class MoneyTrackerApp {
   }
 
   handleCSVSelect(evt) {
-    const files = Array.from(evt.target.files);
-    if (files.length) {
-      this.stagedFiles = files;
-      const prev = document.getElementById('importPreview');
-      if (prev) prev.innerText = `${files.length} file(s) ready`;
-      const btn = document.getElementById('commitImportBtn');
-      if (btn) btn.disabled = false;
+    this.stagedFiles = Array.from(evt.target.files || []);
+    const preview = document.getElementById('importPreview');
+    preview.replaceChildren();
+    for (const [i, file] of this.stagedFiles.entries()) {
+      const label=document.createElement('label');
+      label.style.display='block'; label.style.marginBottom='.5rem';
+      label.textContent=file.name+' ';
+      const select=document.createElement('select');
+      select.id='money-import-account-'+i;
+      select.add(new Option('Checking','CHECKING'));
+      select.add(new Option('Savings','SAVINGS'));
+      select.value=/saving/i.test(file.name)?'SAVINGS':'CHECKING';
+      label.append(select);preview.append(label);
     }
+    document.getElementById('commitImportBtn').disabled=!this.stagedFiles.length;
   }
 
-  commitImport() {
-    if (!this.stagedFiles.length) return;
-    let count = 0, pending = this.stagedFiles.length;
-
-    this.stagedFiles.forEach(file => {
-      const fileName = file.name.toLowerCase();
-      let target = 'CHECKING';
-      if (fileName.includes('saving')) target = 'SAVINGS';
-
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const lines = e.target.result.split('\n');
-
-        lines.forEach((line, idx) => {
-          if (idx === 0 || !line.trim()) return;
-
-          // Bulletproof CSV parser that ignores commas inside quotes
-          const csvRegex = /,(?=(?:(?:[^"]*"){2})*[^"]*$)/;
-          const parts = line.split(csvRegex).map(s => s.trim().replace(/^"|"$/g, ''));
-
-          if (parts.length >= 3) {
-            const date = this.normalizeDateToISO(parts[0]);
-            let desc = parts[1].replace(/"/g, '').trim();
-            let amt = NaN;
-            let bal = 0;
-
-            let testAmt = parseFloat(parts[2].replace(/"/g, '').trim());
-
-            if (!isNaN(testAmt)) {
-              amt = testAmt;
-              if (parts.length >= 4) bal = parseFloat(parts[3].replace(/"/g, '').trim()) || 0;
-            }
-            else if (parts.length >= 4) {
-              amt = parseFloat(parts[3].replace(/"/g, '').trim());
-              if (parts.length >= 5) bal = parseFloat(parts[4].replace(/"/g, '').trim()) || 0;
-            }
-
-            if (!isNaN(amt) && date) {
-              const exists = this.state.transactions.some(t =>
-                t.account === target &&
-                t.date === date &&
-                Math.abs(t.amount - amt) < 0.01 &&
-                t.description === desc &&
-                !t.deletedAt
-              );
-              if (exists) return;
-
-              if (desc.toUpperCase().startsWith('SPOTIFY')) desc = 'Spotify';
-              // SMART PENDING MATCH
-              // Look for a pending item with the same account, amount, and a date within 3 days
-              const pIdx = this.state.pendingItems.findIndex(p => {
-                if (p.account !== target) return false;
-                if (Math.abs(p.amount - amt) >= 0.01) return false; // Amount must match exactly
-                const pDate = new Date(p.date + 'T00:00:00');
-                const tDate = new Date(date + 'T00:00:00');
-                const diffDays = Math.abs(pDate - tDate) / (1000 * 60 * 60 * 24);
-                return diffDays <= 3; // Allow a 3-day window for weekends/holidays
-              });
-
-              if (pIdx !== -1) {
-                // We found a match! Remove it from pending so we don't double count
-                this.state.pendingItems.splice(pIdx, 1);
-              }
-
-              // Priority-aware rule lookup (respects doesNotContain + first-match-wins)
-              let cat = 'Miscellaneous', flow = 'Flexible Spending', nick = null;
-              const rule = this._findMatchingRule(desc, null);
-              if (rule) {
-                if (rule.nickname) nick = rule.nickname;
-                if (rule.category) cat = rule.category;
-              }
-
-              // Built-in fallback only if no custom category was assigned
-              if (cat === 'Miscellaneous') {
-                const fallback = CATEGORY_RULES.find(r => desc.toUpperCase().includes(r.contains));
-                if (fallback) cat = fallback.category;
-              }
-              flow = CATEGORY_FLOW_MAP[cat] || flow;
-
-              this.state.transactions.push({
-                id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
-                account: target, date, description: desc,
-                nickname: nick,
-                category: cat, flow, amount: amt, balance: bal, status: 'POSTED'
-              });
-              count++;
-            }
-          }
-        });
-
-        pending--;
-        if (pending === 0) {
-          this.recalculateBalances();
-          this.applyCustomRules();
-          this.state.lastImportDate = new Date().toISOString();
-          this.saveState();
-          this.closeModal();
-          this.showToast(`Imported ${count} new transactions`);
-          this.renderTabContent(this.currentTab);
-
-          // Trigger the Bank Sync check if Checking was imported
-          const isCheckingImport = this.stagedFiles.some(f => f.name.toLowerCase().includes('check') || !f.name.toLowerCase().includes('saving'));
-          if (count > 0 && isCheckingImport) {
-            setTimeout(() => this.openReconcileModal(), 500);
-          }
+  async commitImport() {
+    if (!this.stagedFiles.length || this.moneyImportBusy) return;
+    const pendingBtn=document.getElementById('commitImportBtn');
+    const staged=this.stagedFiles.map((file,i)=>({file,account:document.getElementById('money-import-account-'+i)?.value || 'CHECKING'}));
+    const original=this.state;
+    pendingBtn.disabled=true; this.moneyImportBusy=true;
+    let files;
+    try {
+      files=[];
+      for(const {file,account} of staged){
+        if(file.size>10_000_000)throw new Error(file.name+': choose a CSV under 10 MB.');
+        try {files.push({account,...readMoneyCsv(await file.text(),this.normalizeDateToISO.bind(this))});}
+        catch(error){throw new Error(file.name+': '+error.message);}
+      }
+      if (original!==this.state || !pendingBtn.isConnected || !pendingBtn.closest('.modal-overlay.active')) return;
+      const list=this.state.transactions;
+      const pend=this.state.pendingItems;
+      const signature=t=>JSON.stringify([t.account,t.date,t.description.trim().toLowerCase(),Math.round(t.amount*100)]);
+      const known=new Map();
+      for(const t of list){if(String(t.status).toLowerCase()!=='posted'||!moneyText(t.description))continue;const k=signature(t);known.set(k,1+(known.get(k)||0));}
+      let count=0, duplicate=0, skipped=0, checking=false;
+      const batch=Date.now().toString(36);
+      for(const file of files){
+        skipped+=file.skipped;const seen=new Map();
+        for(const t of file.transactions){
+          t.account=file.account;
+          const k=signature(t);const ordinal=(seen.get(k)||0)+1;seen.set(k,ordinal);
+          if(ordinal<=(known.get(k)||0)){duplicate++;continue;}
+          known.set(k,ordinal);
+          const rule=this._findMatchingRule(t.description,null);
+          const fallback=CATEGORY_RULES.find(r=>t.description.toUpperCase().includes(r.contains));
+          const category=rule?.category||fallback?.category||'Miscellaneous';
+          // Match pending only with the same account, description and amount.
+          const pendingIdx=pend.findIndex(p=>p.account===t.account&&typeof p.description==='string'&&p.description.trim().toLowerCase()===t.description.toLowerCase()&&Math.round(p.amount*100)===Math.round(t.amount*100)&&Math.abs(Date.parse(p.date)-Date.parse(t.date))<=259200000);
+          if(pendingIdx>=0)pend.splice(pendingIdx,1);
+          list.push({id:'tx_'+batch+'_'+String(count).padStart(6,'0')+'_'+Math.random().toString(36).slice(2,7),
+            account:t.account,date:t.date,description:t.description,nickname:rule?.nickname||null,
+            category,flow:CATEGORY_FLOW_MAP[category]||'Flexible Spending',amount:t.amount,balance:t.bank??0,
+            balanceSource:t.bank===null?'calculated':'bank',status:'POSTED'});
+          if(t.account==='CHECKING')checking=true;
+          count++;
         }
-      };
-      reader.readAsText(file);
-    });
+      }
+      if(count){
+        this.recalculateBalances();this.applyCustomRules();
+        this.state.lastImportDate=new Date().toISOString();
+        this._flushState();
+        this.closeModal(true);this.renderTabContent(this.currentTab);
+        if(checking)setTimeout(()=>{if(this.state===original&&!document.querySelector('.modal-overlay.active')) this.openReconcileModal();},500);
+      }
+      const message=count+' added · '+duplicate+' already imported · '+skipped+' skipped';
+      this.showToast(message);
+      if(!count)document.getElementById('importPreview')?.append(Object.assign(document.createElement('p'),{textContent:message}));
+    }catch(error){this.showToast(error.message);}
+    finally{this.moneyImportBusy=false;pendingBtn.disabled=false;}
   }
 
   openAddPendingModal() {
@@ -5408,7 +5259,7 @@ class MoneyTrackerApp {
               <label class="stat-label">Amount ($)</label>
               <div style="display:flex; gap:0.5rem; align-items:center;">
                 <input type="number" step="0.01" id="pendingAmount" style="flex:1;">
-                <button class="btn btn-sm" onclick="app.toggleAmountSign('pendingAmount')" style="padding:0 10px; font-weight:bold; font-size:1rem;" title="Flip between Income (+) and Expense (-)">+/-</button>
+                <button class="btn btn-sm" data-ui-click="h18" style="padding:0 10px; font-weight:bold; font-size:1rem;" title="Flip between Income (+) and Expense (-)">+/-</button>
               </div>
             </div>
           </div>
@@ -5471,7 +5322,7 @@ class MoneyTrackerApp {
             Does your bank show an Available Balance of exactly <strong>$${ledger.toFixed(2)}</strong> right now?
           </p>
           <div style="display:flex; gap:0.5rem; justify-content:center; flex-wrap:wrap;">
-            <button class="btn btn-primary" data-action="closeModal" onclick="app.showToast('✅ Balances match perfectly!')">Yes, It Matches</button>
+            <button class="btn btn-primary" data-action="closeModal" data-ui-click="h19">Yes, It Matches</button>
             <button class="btn" data-action="openReconcileModal">No, Let Me Fix It</button>
           </div>
         </div>
@@ -5496,7 +5347,7 @@ class MoneyTrackerApp {
           
           <div style="background:var(--bg-base); padding:1rem; border-radius:var(--radius-sm); margin-bottom:1.5rem;">
             <label class="stat-label">Bank's Actual Available Balance ($)</label>
-            <input type="number" step="0.01" id="reconcileTargetBalance" value="${ledger.toFixed(2)}" oninput="app.updateReconcileGap()" onfocus="this.select()" style="font-size:1.2rem; font-weight:700; color:var(--accent-primary);">
+            <input type="number" step="0.01" id="reconcileTargetBalance" value="${ledger.toFixed(2)}" data-ui-input="h7" data-ui-focus="h0" style="font-size:1.2rem; font-weight:700; color:var(--accent-primary);">
           </div>
 
           <div id="reconcileMathDisplay" style="margin-bottom:1.5rem; text-align:center;"></div>
@@ -5504,7 +5355,7 @@ class MoneyTrackerApp {
           <div id="reconcileItemsContainer" style="display:none; margin-bottom:1rem;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem;">
               <div style="font-weight:600; font-size:0.85rem; color:var(--accent-pending);">Pending Charges</div>
-              <button class="btn btn-sm" onclick="app.addReconcileItemRow()" style="border-color:var(--accent-pending); color:var(--accent-pending);">+ Add Item</button>
+              <button class="btn btn-sm" data-ui-click="h20" style="border-color:var(--accent-pending); color:var(--accent-pending);">+ Add Item</button>
             </div>
             <div id="reconcileItemsList"></div>
             <div style="font-size:0.75rem; color:var(--text-dim); margin-top:0.5rem;">
@@ -5603,8 +5454,8 @@ class MoneyTrackerApp {
     row.style.cssText = 'display:flex; gap:0.5rem; margin-bottom:0.5rem; align-items:center;';
     row.innerHTML = `
       <input type="text" class="reconcile-item-desc" placeholder="Description (e.g. McDonalds)" style="flex:2;">
-      <input type="number" step="0.01" class="reconcile-item-amount" placeholder="Amount" value="${remainingGap > 0.01 ? remainingGap.toFixed(2) : ''}" oninput="app.updateReconcileGap()" style="flex:1;">
-      <button class="btn btn-sm btn-danger" onclick="this.parentElement.remove(); app.updateReconcileGap();">✕</button>
+      <input type="number" step="0.01" class="reconcile-item-amount" placeholder="Amount" value="${remainingGap > 0.01 ? remainingGap.toFixed(2) : ''}" data-ui-input="h7" style="flex:1;">
+      <button class="btn btn-sm btn-danger" data-ui-click="h21">✕</button>
     `;
     list.appendChild(row);
 
@@ -5739,7 +5590,7 @@ class MoneyTrackerApp {
     this.state.transactions.push({
       id: `tx_${Date.now()}_out`, account: from,
       date: new Date().toISOString().split('T')[0],
-      description: `Transfer to Vault: ${vault.name}`,
+      description: `Transfer to Vault: ${this.escapeHtml(vault.name)}`,
       category: 'Transfers', flow: 'Internal Transfer',
       amount: -amount, balance: 0, status: 'POSTED'
     });
@@ -5796,7 +5647,7 @@ class MoneyTrackerApp {
       <div class="modal-overlay active">
         <div class="modal">
           <h2 style="font-size:1.2rem; font-weight:700; margin-bottom:1rem;">Edit Vault</h2>
-          <input type="hidden" id="editVaultId" value="${vault.id}">
+          <input type="hidden" id="editVaultId" value="${this.escapeHtml(vault.id)}">
           <div style="display:flex; flex-direction:column; gap:0.75rem;">
             <div><label class="stat-label">Name</label><input type="text" id="editVaultName" value="${this.escapeHtml(vault.name)}"></div>
             <div><label class="stat-label">Balance ($)</label><input type="number" step="0.01" id="editVaultBalance" value="${(parseFloat(vault.balance) || 0).toFixed(2)}"></div>
@@ -5927,7 +5778,7 @@ class MoneyTrackerApp {
           <div style="display:flex; flex-direction:column; gap:0.85rem;">
             <div>
               <label class="stat-label">Scenario Type</label>
-              <select id="scenarioTypeInput" onchange="app.onScenarioTypeChange()">${typeOpts}</select>
+              <select id="scenarioTypeInput" data-ui-change="h7">${typeOpts}</select>
             </div>
             <div>
               <label class="stat-label">Name</label>
@@ -5979,7 +5830,7 @@ class MoneyTrackerApp {
       el.innerHTML = `
       <div>
         <label class="stat-label">Amount ($) per occurrence</label>
-        <input type="number" step="0.01" id="scenarioAmountInput" value="0" oninput="app.updateScenarioPreview()">
+        <input type="number" step="0.01" id="scenarioAmountInput" value="0" data-ui-input="h8">
         <div style="font-size:0.7rem; color:var(--text-dim); margin-top:0.4rem;">
           Positive for income, negative for expense.
         </div>
@@ -5987,11 +5838,11 @@ class MoneyTrackerApp {
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem; margin-top:0.5rem;">
         <div>
           <label class="stat-label">Every</label>
-          <input type="number" id="scenarioInterval" value="1" min="1" oninput="app.updateScenarioPreview()">
+          <input type="number" id="scenarioInterval" value="1" min="1" data-ui-input="h8">
         </div>
         <div>
           <label class="stat-label">Unit</label>
-          <select id="scenarioFreq" onchange="app.updateScenarioPreview()">
+          <select id="scenarioFreq" data-ui-change="h8">
             <option value="days">Day(s)</option>
             <option value="weeks">Week(s)</option>
             <option value="months" selected>Month(s)</option>
@@ -6021,7 +5872,7 @@ class MoneyTrackerApp {
       <div>
         <label class="stat-label">Recurring Income</label>
         <select id="scenarioGroupInput">
-          ${groups.map(g => `<option value="${g.groupId}">${this.escapeHtml(g.description)} — $${Math.abs(g.amount).toFixed(2)}</option>`).join('')}
+          ${groups.map(g => `<option value="${this.escapeHtml(g.groupId)}">${this.escapeHtml(g.description)} — $${Math.abs(g.amount).toFixed(2)}</option>`).join('')}
         </select>
       </div>
       <div style="margin-top:0.5rem;">
@@ -6046,7 +5897,7 @@ class MoneyTrackerApp {
       <div>
         <label class="stat-label">Recurring Bill</label>
         <select id="scenarioGroupInput">
-          ${groups.map(g => `<option value="${g.groupId}">${this.escapeHtml(g.description)} — $${Math.abs(g.amount).toFixed(2)} (${this.escapeHtml(g.category)})</option>`).join('')}
+          ${groups.map(g => `<option value="${this.escapeHtml(g.groupId)}">${this.escapeHtml(g.description)} — $${Math.abs(g.amount).toFixed(2)} (${this.escapeHtml(g.category)})</option>`).join('')}
         </select>
       </div>
       <div style="margin-top:0.5rem;">
@@ -6073,8 +5924,8 @@ class MoneyTrackerApp {
       el.innerHTML = `
       <div>
         <label class="stat-label">Loan</label>
-        <select id="scenarioLoanInput" onchange="app.onScenarioLoanChange()">
-          ${loans.map(x => `<option value="${x.id}">${this.escapeHtml(x.name)} — $${(parseFloat(x.balance) || 0).toFixed(2)}</option>`).join('')}
+        <select id="scenarioLoanInput" data-ui-change="h9">
+          ${loans.map(x => `<option value="${this.escapeHtml(x.id)}">${this.escapeHtml(x.name)} — $${(parseFloat(x.balance) || 0).toFixed(2)}</option>`).join('')}
         </select>
       </div>
       <div style="margin-top:0.5rem;">
@@ -6196,11 +6047,11 @@ class MoneyTrackerApp {
       <div class="modal-overlay active">
         <div class="modal" style="max-width:560px;">
           <h2 style="font-size:1.2rem; font-weight:700; margin-bottom:1rem;">Edit Scenario</h2>
-          <input type="hidden" id="editScenarioId" value="${s.id}">
+          <input type="hidden" id="editScenarioId" value="${this.escapeHtml(s.id)}">
           <div style="display:flex; flex-direction:column; gap:0.85rem;">
             <div>
               <label class="stat-label">Scenario Type</label>
-              <select id="scenarioTypeInput" onchange="app.onScenarioTypeChange()">${typeOpts}</select>
+              <select id="scenarioTypeInput" data-ui-change="h7">${typeOpts}</select>
             </div>
             <div>
               <label class="stat-label">Name</label>
@@ -6405,9 +6256,9 @@ class MoneyTrackerApp {
               <input type="number" step="0.01" id="recAmount" value="${v.amount !== '' ? Number(v.amount).toFixed(2) : ''}" style="flex:1;">
               
               <!-- NEW +/- BUTTON -->
-              <button class="btn btn-sm" onclick="app.toggleAmountSign('recAmount')" style="padding:0 10px; font-weight:bold; font-size:1rem;" title="Flip between Income (+) and Expense (-)">+/-</button>
+              <button class="btn btn-sm" data-ui-click="h22" style="padding:0 10px; font-weight:bold; font-size:1rem;" title="Flip between Income (+) and Expense (-)">+/-</button>
               
-              <button class="btn btn-sm" onclick="app.guessRecurringAmount()" style="border-color:var(--accent-primary); color:var(--accent-primary);" title="Calculate average from past transactions">🔮 Guess</button>
+              <button class="btn btn-sm" data-ui-click="h23" style="border-color:var(--accent-primary); color:var(--accent-primary);" title="Calculate average from past transactions">🔮 Guess</button>
             </div>
           </div>
 
@@ -6426,7 +6277,7 @@ class MoneyTrackerApp {
           <div style="background:var(--bg-base); padding:0.75rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-top:0.5rem;">
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <label class="stat-label" style="margin:0; cursor:pointer;" for="recReminderToggle">Enable Reminder</label>
-              <input type="checkbox" id="recReminderToggle" ${hasReminder ? 'checked' : ''} onchange="app.toggleReminderInput()" style="width:20px; height:20px; cursor:pointer;">
+              <input type="checkbox" id="recReminderToggle" ${hasReminder ? 'checked' : ''} data-ui-change="h10" style="width:20px; height:20px; cursor:pointer;">
             </div>
             <div id="recReminderDaysWrapper" style="display:${hasReminder ? 'block' : 'none'}; margin-top:0.5rem;">
               <label class="stat-label">Remind me how many days before?</label>
@@ -6436,7 +6287,7 @@ class MoneyTrackerApp {
 
           <div style="margin-top:0.5rem;">
             <label class="stat-label">End</label>
-            <select id="recEndType" onchange="app.onRecurringEndTypeChange()">
+            <select id="recEndType" data-ui-change="h11">
               <option value="count" ${v.endType === 'count' ? 'selected' : ''}>After N occurrences</option>
               <option value="forever" ${v.endType === 'forever' ? 'selected' : ''}>Runs forever (32 mo cap)</option>
             </select>
@@ -6537,8 +6388,8 @@ class MoneyTrackerApp {
         </div>
         <div style="display:flex; align-items:center; gap:0.4rem; flex-shrink:0;">
           <span class="mono" style="font-size:0.85rem; font-weight:700; color:${amtColor};">$${Math.abs(g.amount).toFixed(2)}</span>
-          <button class="btn btn-sm" data-action="openEditRecurringModal" data-group-id="${g.groupId}" title="Edit">✏️</button>
-          <button class="btn btn-sm btn-danger" data-action="deleteRecurringGroup" data-group-id="${g.groupId}" title="Delete">🗑</button>
+          <button class="btn btn-sm" data-action="openEditRecurringModal" data-group-id="${this.escapeHtml(g.groupId)}" title="Edit">✏️</button>
+          <button class="btn btn-sm btn-danger" data-action="deleteRecurringGroup" data-group-id="${this.escapeHtml(g.groupId)}" title="Delete">🗑</button>
         </div>
       </div>`;
     }).join('');
@@ -6669,7 +6520,7 @@ class MoneyTrackerApp {
 
   escapeHtml(str) {
     if (str === null || str === undefined) return '';
-    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   /* ============================================================
@@ -6796,14 +6647,14 @@ class MoneyTrackerApp {
         <div style="min-width:0; flex:1;">
           <div style="font-weight:600; font-size:0.85rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(t.nickname || t.description)}</div>
           <div style="font-size:0.7rem; color:var(--text-dim); margin-top:3px;">
-            <span class="mono">${t.date}</span>
+            <span class="mono">${this.escapeHtml(t.date)}</span>
             <span class="badge" style="font-size:0.6rem; background:${colors.bg}; color:${colors.color}; border:1px solid ${colors.border}; margin-left:6px;">${this.escapeHtml(t.category)}</span>
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:0.4rem; flex-shrink:0;">
           <span class="mono" style="font-size:0.85rem; font-weight:700; color:${amtColor};">$${(parseFloat(t.amount) || 0).toFixed(2)}</span>
-          <button class="btn btn-sm" data-action="restoreTransaction" data-tx-id="${t.id}" title="Restore">↩</button>
-          <button class="btn btn-sm btn-danger" data-action="permanentlyDeleteTransaction" data-tx-id="${t.id}" title="Delete permanently">🗑</button>
+          <button class="btn btn-sm" data-action="restoreTransaction" data-tx-id="${this.escapeHtml(t.id)}" title="Restore">↩</button>
+          <button class="btn btn-sm btn-danger" data-action="permanentlyDeleteTransaction" data-tx-id="${this.escapeHtml(t.id)}" title="Delete permanently">🗑</button>
         </div>
       </div>`;
     }).join('');
@@ -6841,6 +6692,80 @@ class MoneyTrackerApp {
     c.appendChild(t);
     setTimeout(() => t.remove(), 3000);
   }
+}
+
+
+const MONEY_UI_ACTIONS = new Set(["addBracketRow", "addNewRule", "bulkLockSelected", "bulkSoftDeleteSelected", "bulkToggleLockSelected", "bulkUnlockSelected", "cancelRuleEdit", "changeMonth", "clearPendingItem", "clearSelection", "closeDrawer", "closeModal", "commitImport", "deleteLoan", "deleteProfile", "deleteRecurringFromEdit", "deleteRecurringGroup", "deleteRule", "deleteScenario", "deleteTaxState", "deleteVault", "editRule", "emptyTrash", "hardDeletePending", "makeTransactionRecurring", "moveRuleDown", "moveRuleUp", "newTaxState", "openAddLoanModal", "openAddPendingModal", "openAddScenarioModal", "openEditBalanceModal", "openEditLoanModal", "openEditRecurringModal", "openEditScenarioModal", "openEditVaultModal", "openImportWizard", "openManageRecurringModal", "openReconcileModal", "openRecurringModal", "openReminderListModal", "openRulesModal", "openSettingsModal", "openTaxBracketModal", "openTransferModal", "openTrashModal", "openVaultModal", "openVaultTransferModal", "permanentlyDeleteTransaction", "recalculateVaultsAndSync", "removeBracketRow", "renderCalendarChart", "renderCharts", "resetTaxBrackets", "restoreTransaction", "saveEditedBalance", "saveEditedLoan", "saveEditedScenario", "saveEditedVault", "saveLoan", "savePendingItem", "saveReconcileItems", "saveRecurringForm", "saveScenario", "saveTaxBrackets", "saveVault", "saveVaultTransfer", "softDeleteTransaction", "startBankSync", "switchProfile", "switchTab", "syncForecaster", "toggleDensity", "toggleLockedFilter", "toggleScenario", "triggerCsvUpload", "trimRecurringAndClose"]);
+const moneyUiHandlers = {
+click: {
+h0(event) { app.shareProfileFile(); },
+h1(event) { app.exportCurrentProfile(); },
+h2(event) { app.triggerImportProfile(); },
+h3(event) { app.copyRawData(); },
+h4(event) { app.pasteRawData(); },
+h5(event) { app.openSettingsModal('storage'); },
+h6(event) { app.openSettingsModal('backup'); },
+h7(event) { app.openSettingsModal('appearance'); },
+h8(event) { app.openSettingsModal('home'); },
+h9(event) { app.clearCurrentProfileData(); },
+h10(event) { app.resetTheme(); },
+h11(event) { app.closeModal(); app.openRecurringReminderModal(this.dataset.uiValue); },
+h12(event) { app.dismissReminder(this.dataset.uiValue); },
+h13(event) { document.getElementById('reminderNewAmount').value = this.dataset.uiValue; },
+h14(event) { app.handleReminderAction(this.dataset.uiValue, 'future'); },
+h15(event) { app.handleReminderAction(this.dataset.uiValue, 'once'); },
+h16(event) { app.markBillAsPaid(this.dataset.uiValue); },
+h17(event) { app.autoCalcPI(); },
+h18(event) { app.toggleAmountSign('pendingAmount'); },
+h19(event) { app.showToast('✅ Balances match perfectly!'); },
+h20(event) { app.addReconcileItemRow(); },
+h21(event) { this.parentElement.remove(); app.updateReconcileGap();; },
+h22(event) { app.toggleAmountSign('recAmount'); },
+h23(event) { app.guessRecurringAmount(); },
+h24(event) { app.openStorageFullModal(); },
+h25(event) { app.dismissStorageBanner(); }
+},
+input: {
+h0(event) { app.previewThemeColor(this.dataset.uiValue, this.value); },
+h1(event) { app.debouncedPaycheck(); },
+h2(event) { app.debouncedForecaster(); },
+h3(event) { app.debouncedAPY(); },
+h4(event) { app.markPIManual(); },
+h5(event) { app.debouncedDebtSim(); },
+h6(event) { app.filterLoanBills(); },
+h7(event) { app.updateReconcileGap(); },
+h8(event) { app.updateScenarioPreview(); }
+},
+change: {
+h0(event) { app.updateDashBillRange(this.value); },
+h1(event) { app.onDashSpendingChange(this.value); },
+h2(event) { app.updateSafeToSpendMode(this.value); },
+h3(event) { app.calculatePaycheck(); },
+h4(event) { app.updateApySource(); },
+h5(event) { app.onSimLoanChange(); },
+h6(event) { app.loadBracketEditor(this.value); },
+h7(event) { app.onScenarioTypeChange(); },
+h8(event) { app.updateScenarioPreview(); },
+h9(event) { app.onScenarioLoanChange(); },
+h10(event) { app.toggleReminderInput(); },
+h11(event) { app.onRecurringEndTypeChange(); }
+},
+mouseenter: {
+h0(event) { app.showLegendTooltip(event, this.dataset.uiValue); }
+},
+mouseleave: {
+h0(event) { app.hideLegendTooltip(); }
+},
+focus: {
+h0(event) { this.select(); }
+},
+};
+for (const [type, handlers] of Object.entries(moneyUiHandlers)) {
+  document.addEventListener(type, (event) => {
+    const attr = 'data-ui-' + type;
+    const el = event.target instanceof Element && (['mouseenter','mouseleave','focus'].includes(type) ? event.target : event.target.closest('[' + attr + ']'));
+    if (el && Object.hasOwn(handlers, el.getAttribute(attr))) handlers[el.getAttribute(attr)].call(el, event);
+  }, true);
 }
 
 const app = new MoneyTrackerApp();
