@@ -1239,3 +1239,13 @@ select option {
   .calendar-month-key{display:flex;justify-content:center;flex-wrap:wrap;gap:.3rem .85rem;margin:.65rem 0 .1rem;color:var(--text-muted);font-size:.75rem}
   .calendar-month-key span{display:inline-flex;gap:.35rem;align-items:center}
 }
+
+/* One-time paycheck edit */
+.paycheck-edit-button { margin-block: .2rem; min-height: 36px; }
+.paycheck-edit-help { margin: .65rem 0; color: var(--text-muted); }
+.paycheck-edit-form { display: grid; gap: .45rem; }
+.paycheck-edit-form input { min-width: 0; min-height: 44px; }
+.paycheck-edit-form label { margin-top: .4rem; }
+.paycheck-edit-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; margin-top: .7rem; }
+.paycheck-edit-actions .btn { min-height: 44px; }
+#paycheckEditError { color: var(--accent-negative); }

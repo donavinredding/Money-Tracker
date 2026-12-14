@@ -895,6 +895,24 @@ class MoneyTrackerApp {
       const origin = moneyDate(cfg.startDate) ? cfg.startDate : tmpl.date;
       const baseAmount = this.getRecurringDefaultAmount(tmpl);
       const amountOverrides = cfg.amountOverrides || {};
+      const paycheckOverrides = moneyPlain(cfg.paycheckOverrides) ? cfg.paycheckOverrides : {};
+      const normalizedDesc = String(tmpl.description || '').trim().toUpperCase();
+      const matchesPay = t => t.account === tmpl.account && Number(t.amount) > 0
+        && String(t.description || '').trim().toUpperCase() === normalizedDesc;
+      // Reserve a matching deposit for the specific adjusted paycheck. It must
+      // not cancel a different paycheck whose regular date is in the same month.
+      const matchedOverrides = new Set();
+      const usedDeposits = new Set();
+      for (const [scheduledDate, pay] of Object.entries(paycheckOverrides).sort()) {
+        if (!moneyDate(scheduledDate) || !moneyDate(pay?.date) || !Number.isFinite(pay?.amount) || pay.amount <= 0) continue;
+        const deposit = posted.find(t => !usedDeposits.has(t) && matchesPay(t) && t.date === pay.date
+          && Math.round(Number(t.amount) * 100) === Math.round(pay.amount * 100));
+        if (deposit) {
+          usedDeposits.add(deposit);
+          matchedOverrides.add(scheduledDate);
+        }
+      }
+      const postedForSchedule = usedDeposits.size ? posted.filter(t => !usedDeposits.has(t)) : posted;
       const dismissedDates = cfg.dismissedDates || [];
       const config = { ...cfg, startDate: origin, baseAmount, amountOverrides,
         dismissedDates: tmpl.reminderDismissed ? [...new Set([...dismissedDates, tmpl.date])] : dismissedDates };
@@ -912,19 +930,23 @@ class MoneyTrackerApp {
         const dateStr = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
 
         // --- SMART CHECK: HAS THIS BEEN PAID OR SKIPPED? ---
+        const override = paycheckOverrides[dateStr];
+        const adjusted = moneyDate(override?.date) && Number.isFinite(override?.amount) && override.amount > 0;
         let alreadyPosted = false;
 
-        if (freq === 'months' || freq === 'years') {
+        if (adjusted) {
+          alreadyPosted = matchedOverrides.has(dateStr);
+        } else if (freq === 'months' || freq === 'years') {
           // For monthly/yearly bills, check if we already paid it this month
           const targetMonth = dateStr.substring(0, 7);
-          alreadyPosted = posted.some(t =>
+          alreadyPosted = postedForSchedule.some(t =>
             t.account === tmpl.account &&
             t.description.trim().toUpperCase() === tmpl.description.trim().toUpperCase() &&
             t.date.startsWith(targetMonth)
           );
         } else {
           // For weekly/daily bills, only skip if it's the exact same day
-          alreadyPosted = posted.some(t =>
+          alreadyPosted = postedForSchedule.some(t =>
             t.account === tmpl.account &&
             t.date === dateStr &&
             t.description.trim().toUpperCase() === tmpl.description.trim().toUpperCase()
@@ -935,9 +957,12 @@ class MoneyTrackerApp {
         const isSkipped = cfg.skippedDates && cfg.skippedDates.includes(dateStr);
 
         if (!alreadyPosted && !isSkipped) {
-          out.push({ ...tmpl, id: `${tmpl.groupId}_${i}`, date: dateStr,
-            amount: Object.hasOwn(amountOverrides, dateStr) && Number.isFinite(amountOverrides[dateStr]) ? amountOverrides[dateStr] : baseAmount,
-            reminderDismissed: config.dismissedDates.includes(dateStr), ruleConfig: config, isTemplate: false });
+          const item = { ...tmpl, id: `${tmpl.groupId}_${i}`, date: adjusted ? override.date : dateStr,
+            amount: adjusted ? override.amount : Object.hasOwn(amountOverrides, dateStr) && Number.isFinite(amountOverrides[dateStr]) ? amountOverrides[dateStr] : baseAmount,
+            reminderDismissed: config.dismissedDates.includes(dateStr), ruleConfig: config, isTemplate: false };
+          if (adjusted) item.paycheckScheduledDate = dateStr;
+          else delete item.paycheckScheduledDate;
+          out.push(item);
         }
 
         if (freq === 'days') cur.setDate(cur.getDate() + interval);
@@ -965,6 +990,7 @@ class MoneyTrackerApp {
         const template = { ...t, id: `${t.groupId}_template`, isTemplate: true,
           amount: this.getRecurringDefaultAmount(t),
           date: moneyDate(t.ruleConfig?.startDate) ? t.ruleConfig.startDate : t.date };
+        delete template.paycheckScheduledDate;
         if (t.ruleConfig?.dismissedDates) delete template.reminderDismissed;
         out.push(template);
       } else {
@@ -1174,15 +1200,25 @@ class MoneyTrackerApp {
     } else {
       const config = tx.ruleConfig || {};
       const amountOverrides = { ...config.amountOverrides };
-      const dismissedDates = [...new Set([...(config.dismissedDates || []), tx.date])];
-      if (mode === 'once') amountOverrides[tx.date] = newAmt;
-      else delete amountOverrides[tx.date];
+      const paycheckOverrides = { ...config.paycheckOverrides };
+      const scheduled = tx.paycheckScheduledDate || tx.date;
+      const dismissedDates = [...new Set([...(config.dismissedDates || []), scheduled])];
+      if (mode === 'once' && tx.paycheckScheduledDate && newAmt > 0) {
+        paycheckOverrides[scheduled] = { date: tx.date, amount: newAmt };
+      } else if (mode === 'once') {
+        amountOverrides[scheduled] = newAmt;
+        if (tx.paycheckScheduledDate) {
+          // A zero-amount bill reminder cannot replace a dated paycheck edit.
+          return;
+        }
+      } else delete amountOverrides[scheduled];
       const baseAmount = mode === 'future' ? newAmt : defaultAmount;
       for (const item of this.state.transactions) {
         if (item.groupId !== tx.groupId || item.status !== 'estimated') continue;
-        item.ruleConfig = { ...config, baseAmount, amountOverrides, dismissedDates };
-        item.amount = Object.hasOwn(amountOverrides, item.date) ? amountOverrides[item.date] : baseAmount;
-        item.reminderDismissed = dismissedDates.includes(item.date);
+        const itemDate = item.paycheckScheduledDate || item.date;
+        item.ruleConfig = { ...config, baseAmount, amountOverrides, paycheckOverrides, dismissedDates };
+        item.amount = paycheckOverrides[itemDate]?.amount ?? (Object.hasOwn(amountOverrides, itemDate) ? amountOverrides[itemDate] : baseAmount);
+        item.reminderDismissed = dismissedDates.includes(itemDate);
       }
     }
 
@@ -1200,7 +1236,7 @@ class MoneyTrackerApp {
     if (tx) {
       tx.reminderDismissed = true;
       if (tx.groupId && tx.status === 'estimated') {
-        const dismissedDates = [...new Set([...(tx.ruleConfig?.dismissedDates || []), tx.date])];
+        const dismissedDates = [...new Set([...(tx.ruleConfig?.dismissedDates || []), tx.paycheckScheduledDate || tx.date])];
         for (const item of this.state.transactions) {
           if (item.groupId === tx.groupId && item.status === 'estimated') {
             item.ruleConfig = { ...item.ruleConfig, dismissedDates };
@@ -2433,7 +2469,9 @@ class MoneyTrackerApp {
             : '<strong>Starting balance needed</strong><span>Import your Checking CSV or set a starting balance in Checking.</span>'}
         </div>
         <p>${plan.paycheck
-          ? `Next expected paycheck: <strong>${date(plan.paycheck.date)} · ${money(plan.paycheck.cents)}</strong>. Estimated, not guaranteed.`
+          ? `Next expected paycheck: <strong>${date(plan.paycheck.date)} · ${money(plan.paycheck.cents)}</strong>. ${plan.paycheck.paycheckScheduledDate ? 'Adjusted estimate.' : 'Estimated, not guaranteed.'}
+            ${this.canEditPaycheck(this.state.transactions.find(t => t.id === plan.paycheck.id)) ? `
+              <button class="btn btn-sm paycheck-edit-button" data-action="openPaycheckEdit" data-tx-id="${this.escapeHtml(plan.paycheck.id)}">Edit paycheck</button>` : ''}`
           : 'No Checking paycheck is scheduled in the next 90 days.' + (this.safeToSpendMode === 'paycheck' ? ' Showing 7 days instead.' : '')}</p>
         <form class="payday-buffer" data-payday-buffer>
           <label for="paydayBuffer">Keep this amount in Checking</label>
@@ -3213,13 +3251,15 @@ class MoneyTrackerApp {
         ${txs.map(t => `
           <div style="background:var(--bg-base); padding:0.7rem 0.85rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-bottom:0.5rem;">
             <div style="font-weight:700; font-size:0.9rem;">${this.escapeHtml(t.nickname || t.description)}</div>
-            <div style="font-size:0.7rem; color:var(--text-dim); margin-bottom:0.35rem;">${this.escapeHtml(t.description)}</div>
+            <div style="font-size:0.7rem; color:var(--text-dim); margin-bottom:0.35rem;">${this.escapeHtml(t.description)}${t.paycheckScheduledDate ? ' · Adjusted estimate' : ''}</div>
                         <div style="display:flex; justify-content:space-between; align-items:center;">
               <div style="display:flex; gap:8px; align-items:center;">
                 <span class="mono" style="font-weight:700; color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'}">$${(parseFloat(t.amount) || 0).toFixed(2)}</span>
                 
                 ${this.canMarkBillAsPaid(t) ? `
                   <button class="btn btn-sm" data-ui-click="h16" data-ui-value="${this.escapeHtml(t.id)}" title="Mark as Paid">Mark as Paid</button>
+                ` : this.canEditPaycheck(t) ? `
+                  <button class="btn btn-sm paycheck-edit-button" data-action="openPaycheckEdit" data-tx-id="${this.escapeHtml(t.id)}">Edit paycheck</button>
                 ` : String(t.status).toLowerCase() === 'posted' ? `
                   <button class="btn btn-sm" data-action="makeTransactionRecurring" data-tx-id="${this.escapeHtml(t.id)}" title="Set up a recurring transaction">Make recurring</button>
                 ` : ''}
@@ -3261,6 +3301,104 @@ class MoneyTrackerApp {
         renderGroup('Other', other, 'var(--text-muted)')}
   `;
     drawer.classList.add('active');
+  }
+
+  canEditPaycheck(t) {
+    return t?.status === 'estimated' && !t.isTemplate && !t.deletedAt && t.groupId
+      && moneyDate(t.ruleConfig?.startDate) && moneyDate(t.date) && t.date >= MoneyPlan.localDate(new Date())
+      && this.getRecurringDefaultAmount(t) > 0 && Number(t.amount) > 0
+      && !t.vaultId && t.category !== 'Transfers' && t.flow !== 'Internal Transfer'
+      && (t.category === 'Income' || t.flow === 'Income')
+      && !/refund|interest|reimburse/i.test(String(t.description || ''));
+  }
+
+  refreshAdjustedPaychecks() {
+    const templates = this.collapseRecurringForStorage().filter(t => t.isTemplate
+      && Object.keys(t.ruleConfig?.paycheckOverrides || {}).length);
+    if (!templates.length) return;
+    const groups = new Set(templates.map(t => t.groupId));
+    this.state.transactions = this.state.transactions.filter(t => t.status !== 'estimated' || !groups.has(t.groupId)).concat(templates);
+    this.expandRecurringTemplates();
+  }
+
+  openPaycheckEdit(btn) {
+    const tx = this.state.transactions.find(t => t.id === btn.dataset.txId && this.canEditPaycheck(t));
+    if (!tx) return;
+    const scheduled = tx.paycheckScheduledDate || tx.date;
+    const today = MoneyPlan.localDate(new Date());
+    this.openModal(`
+      <div class="modal-overlay active">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="editPaycheckTitle" style="max-width:420px">
+          <h2 id="editPaycheckTitle">Edit this paycheck</h2>
+          <p class="paycheck-edit-help"><strong>${this.escapeHtml(tx.nickname || tx.description)}</strong> · Scheduled ${scheduled}</p>
+          <p class="paycheck-edit-help">Enter the deposit date and take-home pay shown in Paycom. Only this paycheck changes.</p>
+          <form id="editPaycheckForm" class="paycheck-edit-form" data-tx-id="${this.escapeHtml(tx.id)}">
+            <label for="paycheckDepositDate">Expected deposit date</label>
+            <input id="paycheckDepositDate" type="date" min="${today}" value="${tx.date}" required>
+            <label for="paycheckNetAmount">Take-home pay ($)</label>
+            <input id="paycheckNetAmount" type="number" min="0.01" max="999999999" step="0.01" inputmode="decimal" value="${Number(tx.amount).toFixed(2)}" required>
+            <p id="paycheckEditError" role="alert" hidden></p>
+            <div class="paycheck-edit-actions">
+              ${tx.paycheckScheduledDate ? '<button type="button" class="btn" data-action="resetPaycheckEdit">Reset to scheduled</button>' : ''}
+              <button type="button" class="btn" data-action="closeModal">Cancel</button>
+              <button class="btn btn-primary" type="submit">Save this paycheck</button>
+            </div>
+          </form>
+        </div>
+      </div>`);
+    const dialog = document.getElementById('editPaycheckForm').closest('[role="dialog"]');
+    dialog.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closeModal();
+        btn.focus();
+      } else if (e.key === 'Tab') {
+        const controls = dialog.querySelectorAll('input,button');
+        if (e.shiftKey && document.activeElement === controls[0]) { e.preventDefault(); controls[controls.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === controls[controls.length - 1]) { e.preventDefault(); controls[0].focus(); }
+      }
+    });
+    dialog.querySelector('[data-action="closeModal"]').addEventListener('click', () => btn.focus());
+    document.getElementById('paycheckDepositDate').focus();
+  }
+
+  resetPaycheckEdit(btn) {
+    this.savePaycheckEdit(btn.closest('form'), true);
+  }
+
+  savePaycheckEdit(form, reset = false) {
+    if (!form || (!reset && !form.reportValidity())) return;
+    const tx = this.state.transactions.find(t => t.id === form.dataset.txId && this.canEditPaycheck(t));
+    if (!tx) return;
+    const scheduled = tx.paycheckScheduledDate || tx.date;
+    const date = reset ? scheduled : form.querySelector('#paycheckDepositDate').value;
+    const amount = reset ? null : Number(form.querySelector('#paycheckNetAmount').value);
+    if (!moneyDate(date) || (!reset && (!Number.isFinite(amount) || amount <= 0 || date < MoneyPlan.localDate(new Date())))) return;
+    const prior = this.state.transactions;
+    // Copy before changing anything so a storage failure leaves estimates unchanged.
+    const cfg = { ...tx.ruleConfig, paycheckOverrides: { ...tx.ruleConfig?.paycheckOverrides } };
+    if (reset) delete cfg.paycheckOverrides[scheduled];
+    else cfg.paycheckOverrides[scheduled] = { date, amount };
+    const template = this.collapseRecurringForStorage().find(t => t.isTemplate && t.groupId === tx.groupId);
+    this.state.transactions = prior.filter(t => t.status !== 'estimated' || t.groupId !== tx.groupId)
+      .concat({ ...template, ruleConfig: cfg });
+    this.expandRecurringTemplates();
+    if (!this._flushState()) {
+      this.state.transactions = prior;
+      const error = form.querySelector('#paycheckEditError');
+      error.textContent = 'Could not save. Your paycheck was not changed.';
+      error.hidden = false;
+      return;
+    }
+    this.closeModal();
+    if (this.currentTab === 'calendar') {
+      this.currentDrawerDate = date;
+      this.calendarMonth = new Date(date + 'T12:00:00');
+    }
+    this.refreshCurrentView();
+    const returnFocus = this.currentTab === 'calendar' ? '#dayDrawer [data-action="closeDrawer"]' : '#dashHero #paydayMode';
+    document.querySelector(returnFocus)?.focus();
+    this.showToast(reset ? 'Paycheck reset to its schedule' : 'This paycheck updated. Regular schedule unchanged.');
   }
 
   makeTransactionRecurring(btn) {
@@ -5325,7 +5463,7 @@ class MoneyTrackerApp {
       }
       this.clearMoneyImportReview();
       if(count){
-        this.recalculateBalances();this.applyCustomRules();this.recalculateLoanBalances();
+        this.recalculateBalances();this.applyCustomRules();this.refreshAdjustedPaychecks();this.recalculateLoanBalances();
         this.state.lastImportDate=new Date().toISOString();
         this._flushState();
         this.renderTabContent(this.currentTab);
@@ -6541,7 +6679,7 @@ class MoneyTrackerApp {
 
     if (isEdit) {
       const previous = this.state.transactions.find(t => t.status === 'estimated' && t.groupId === finalGroupId)?.ruleConfig;
-      for (const key of ['amountOverrides', 'skippedDates', 'dismissedDates']) {
+      for (const key of ['amountOverrides', 'paycheckOverrides', 'skippedDates', 'dismissedDates']) {
         if (previous?.[key]) ruleConfig[key] = previous[key];
       }
       this.state.transactions = this.state.transactions.filter(
@@ -6678,6 +6816,7 @@ class MoneyTrackerApp {
     this.state.pendingItems = this.state.pendingItems.filter(p => p.id !== id);
 
     // 3. Recalculate and save
+    this.refreshAdjustedPaychecks();
     this.recalculateBalances();
     this.saveState();
     this.refreshCurrentView();
@@ -6796,7 +6935,7 @@ class MoneyTrackerApp {
 }
 
 
-const MONEY_UI_ACTIONS = new Set(["addBracketRow", "addNewRule", "bulkLockSelected", "bulkSoftDeleteSelected", "bulkToggleLockSelected", "bulkUnlockSelected", "cancelRuleEdit", "changeMonth", "clearPendingItem", "clearSelection", "closeDrawer", "closeModal", "commitImport", "deleteLoan", "deleteProfile", "deleteRecurringFromEdit", "deleteRecurringGroup", "deleteRule", "deleteScenario", "deleteTaxState", "deleteVault", "editRule", "emptyTrash", "hardDeletePending", "makeTransactionRecurring", "moveRuleDown", "moveRuleUp", "newTaxState", "openAddLoanModal", "openAddPendingModal", "openAddScenarioModal", "openEditBalanceModal", "openEditLoanModal", "openEditRecurringModal", "openEditScenarioModal", "openEditVaultModal", "openImportWizard", "openManageRecurringModal", "openReconcileModal", "openRecurringModal", "openReminderListModal", "openRulesModal", "openSettingsModal", "openTaxBracketModal", "openTransferModal", "openTrashModal", "openVaultModal", "openVaultTransferModal", "permanentlyDeleteTransaction", "recalculateVaultsAndSync", "removeBracketRow", "renderCalendarChart", "renderCharts", "resetTaxBrackets", "restoreTransaction", "saveEditedBalance", "saveEditedLoan", "saveEditedScenario", "saveEditedVault", "saveLoan", "savePendingItem", "saveReconcileItems", "saveRecurringForm", "saveScenario", "saveTaxBrackets", "saveVault", "saveVaultTransfer", "softDeleteTransaction", "startBankSync", "switchProfile", "switchTab", "syncForecaster", "toggleDensity", "toggleLockedFilter", "triggerCsvUpload", "trimRecurringAndClose"]);
+const MONEY_UI_ACTIONS = new Set(["addBracketRow", "addNewRule", "bulkLockSelected", "bulkSoftDeleteSelected", "bulkToggleLockSelected", "bulkUnlockSelected", "cancelRuleEdit", "changeMonth", "clearPendingItem", "clearSelection", "closeDrawer", "closeModal", "commitImport", "deleteLoan", "deleteProfile", "deleteRecurringFromEdit", "deleteRecurringGroup", "deleteRule", "deleteScenario", "deleteTaxState", "deleteVault", "editRule", "emptyTrash", "hardDeletePending", "makeTransactionRecurring", "openPaycheckEdit", "resetPaycheckEdit", "moveRuleDown", "moveRuleUp", "newTaxState", "openAddLoanModal", "openAddPendingModal", "openAddScenarioModal", "openEditBalanceModal", "openEditLoanModal", "openEditRecurringModal", "openEditScenarioModal", "openEditVaultModal", "openImportWizard", "openManageRecurringModal", "openReconcileModal", "openRecurringModal", "openReminderListModal", "openRulesModal", "openSettingsModal", "openTaxBracketModal", "openTransferModal", "openTrashModal", "openVaultModal", "openVaultTransferModal", "permanentlyDeleteTransaction", "recalculateVaultsAndSync", "removeBracketRow", "renderCalendarChart", "renderCharts", "resetTaxBrackets", "restoreTransaction", "saveEditedBalance", "saveEditedLoan", "saveEditedScenario", "saveEditedVault", "saveLoan", "savePendingItem", "saveReconcileItems", "saveRecurringForm", "saveScenario", "saveTaxBrackets", "saveVault", "saveVaultTransfer", "softDeleteTransaction", "startBankSync", "switchProfile", "switchTab", "syncForecaster", "toggleDensity", "toggleLockedFilter", "triggerCsvUpload", "trimRecurringAndClose"]);
 const moneyUiHandlers = {
 click: {
 h0(event) { app.shareProfileFile(); },
@@ -6870,9 +7009,14 @@ for (const [type, handlers] of Object.entries(moneyUiHandlers)) {
 }
 
 document.addEventListener('submit', (event) => {
-  if (!(event.target instanceof HTMLFormElement) || !event.target.matches('[data-payday-buffer]')) return;
-  event.preventDefault();
-  app.savePaydayBuffer(event.target);
+  if (!(event.target instanceof HTMLFormElement)) return;
+  if (event.target.matches('[data-payday-buffer]')) {
+    event.preventDefault();
+    app.savePaydayBuffer(event.target);
+  } else if (event.target.matches('#editPaycheckForm')) {
+    event.preventDefault();
+    app.savePaycheckEdit(event.target);
+  }
 });
 
 const app = new MoneyTrackerApp();

@@ -159,6 +159,7 @@ const MoneyPlan = (() => {
       kind:transfer?'transfer':cents>0?'income':'expense',certainty:'estimated',source,
       account:row.account,groupId:row.groupId,category:row.category,flow:row.flow,description:row.description,vaultId:row.vaultId,
       isDebtPayment:row.isDebtPayment===true||row.ruleConfig?.isDebtPayment===true||Boolean(row.loanId),afterIncome:row.afterIncome===true,originalDate:row.date,
+      ...(row.paycheckScheduledDate ? {paycheckScheduledDate:row.paycheckScheduledDate} : {}),
       isPaycheck:source==='recurring'&&!transfer&&cents>0&&
         (row.groupId || /pay(?:day|check|roll)|salary|wages/i.test(String(row.description||row.label||'')))&&
         (String(row.category||'').toLowerCase()==='income'||String(row.flow||'').toLowerCase()==='income')&&
@@ -248,15 +249,52 @@ const MoneyPlan = (() => {
     const estimated=tx.filter(r=>sameAccount(r)&&['estimated','planned','scheduled'].includes(String(r.status).toLowerCase()));
     const expandedGroups=new Set(estimated.filter(r=>!r.isTemplate&&r.groupId).map(r=>r.groupId));
     const seenEstimated=new Set(), tails=new Map(), emittedByGroup=new Set();
+    const activeOverrides=new Set(estimated.filter(r=>r.paycheckScheduledDate).map(r=>JSON.stringify([r.groupId,r.paycheckScheduledDate])));
+    const matchedAdjustments=new Set(), reservedDeposits=new Set(), checkedGroups=new Set();
+    for(const row of estimated){
+      if(!row.groupId||checkedGroups.has(row.groupId)) continue;
+      checkedGroups.add(row.groupId);
+      for(const [scheduled,pay] of Object.entries(row.ruleConfig?.paycheckOverrides||{})){
+        const slot=JSON.stringify([row.groupId,scheduled]);
+        if(activeOverrides.has(slot)||!Number.isInteger(dateIndex(scheduled))||!Number.isInteger(dateIndex(pay?.date))
+          ||!Number.isFinite(pay?.amount)||pay.amount<=0)continue;
+        const k=key({...row,amount:pay.amount},pay.date);
+        const posted=tx.find(r=>sameAccount(r)&&String(r.status).toLowerCase()==='posted'&&!reservedDeposits.has(r)&&k&&key(r,r.date)===k);
+        if(posted){
+          reservedDeposits.add(posted);
+          matchedAdjustments.add(slot);
+          postedKeys.set(k,postedKeys.get(k)-1);
+        }
+      }
+    }
+    const slotDate=row=>row.paycheckScheduledDate||row.date;
+    function recurrenceStart(row, first) {
+      return Object.entries(row.ruleConfig?.paycheckOverrides||{}).reduce((pos,[scheduled,pay])=>{
+        const from=dateIndex(scheduled), move=dateIndex(pay?.date);
+        return Number.isInteger(from)&&move>=start&&move<=end ? Math.min(pos,from) : pos;
+      },first);
+    }
+    function emitScheduled(row, date, i) {
+      const cfg=row.ruleConfig||{};
+      const pay=cfg.paycheckOverrides?.[date];
+      const adjusted=Number.isInteger(dateIndex(pay?.date))&&Number.isFinite(pay?.amount)&&pay.amount>0;
+      if(matchedAdjustments.has(JSON.stringify([row.groupId,date])))return;
+      const override=cfg.amountOverrides?.[date];
+      const amount=adjusted?pay.amount:Number.isFinite(override)?override:Number.isFinite(cfg.baseAmount)?cfg.baseAmount:row.amount;
+      const next={...row,id:row.groupId?row.groupId+'_'+i:row.id,date:adjusted?pay.date:date,amount};
+      if(adjusted)next.paycheckScheduledDate=date;
+      else delete next.paycheckScheduledDate;
+      emit(next,next.date);
+    }
     function emit(row,date) {
       const d=dateIndex(date);
-      if(!(d>=start&&d<=end)||staleRecurrence(row,date)) return;
+      if(!(d>=start&&d<=end)||staleRecurrence(row,row.paycheckScheduledDate||date)) return;
       const k=key(row,date);
       if(k&&postedKeys.get(k)>0){postedKeys.set(k,postedKeys.get(k)-1);return;}
       if(k&&pendingKeys.get(k)>0){pendingKeys.set(k,pendingKeys.get(k)-1);return;}
       const event=rowEvent(row,date,'recurring');
       if(event){
-        const groupKey=row.groupId?JSON.stringify([row.groupId,date]):null;
+        const groupKey=row.groupId?JSON.stringify([row.groupId,row.paycheckScheduledDate||date]):null;
         if(extendRecurring&&groupKey&&emittedByGroup.has(groupKey))return;
         if(groupKey)emittedByGroup.add(groupKey);
         out.push(event);
@@ -268,31 +306,24 @@ const MoneyPlan = (() => {
       if(!row.isTemplate){
         if(extendRecurring&&row.groupId){
           const prior=tails.get(row.groupId);
-          if(!prior||row.date>prior.date)tails.set(row.groupId,row);
+          if(!prior||slotDate(row)>slotDate(prior))tails.set(row.groupId,row);
         }
         emit(row,row.date);continue;
       }
       if(row.groupId&&expandedGroups.has(row.groupId))continue;
-      const cfg=row.ruleConfig||{};
-      for(const [date,i] of templateDates(row,start,end)) {
-        const override=cfg.amountOverrides?.[date];
-        const amount=Number.isFinite(override)?override:Number.isFinite(cfg.baseAmount)?cfg.baseAmount:row.amount;
-        emit({...row,id:row.groupId?row.groupId+'_'+i:row.id,amount},date);
-      }
+      for(const [date,i] of templateDates(row,recurrenceStart(row,start),end)) emitScheduled(row,date,i);
     }
     // The app materializes a limited number of Calendar entries. For longer
     // Forecaster ranges, continue known rules beyond the last materialized date.
     // Do not replace materialized dates or fabricate occurrences for undated rules.
     if(extendRecurring)for(const row of tails.values()){
-      const cfg=row.ruleConfig||{}, tail=dateIndex(row.date);
+      const cfg=row.ruleConfig||{}, tail=dateIndex(slotDate(row));
       if(!Number.isInteger(tail)||tail>=end||!Number.isInteger(dateIndex(cfg.startDate))||!['days','weeks','months','years'].includes(cfg.freq))continue;
       const match=String(row.description||row.nickname||'').trim().toLowerCase();
-      const confirmedDates=new Set(match?tx.filter(t=>sameAccount(t)&&String(t.status).toLowerCase()==='posted'&&Math.sign(Number(t.amount))===Math.sign(Number(row.amount))&&String(t.description||t.nickname||'').trim().toLowerCase()===match).map(t=>typeof t.date==='string'?(cfg.freq==='months'||cfg.freq==='years'?t.date.slice(0,7):t.date):''):[]);
-      for(const [date,i] of templateDates(row,Math.max(start,tail+1),end)){
-        if(confirmedDates.has(cfg.freq==='months'||cfg.freq==='years'?date.slice(0,7):date))continue;
-        const override=cfg.amountOverrides?.[date];
-        const amount=Number.isFinite(override)?override:Number.isFinite(cfg.baseAmount)?cfg.baseAmount:row.amount;
-        emit({...row,id:row.groupId+'_'+i,amount},date);
+      const confirmedDates=new Set(match?tx.filter(t=>sameAccount(t)&&!reservedDeposits.has(t)&&String(t.status).toLowerCase()==='posted'&&Math.sign(Number(t.amount))===Math.sign(Number(row.amount))&&String(t.description||t.nickname||'').trim().toLowerCase()===match).map(t=>typeof t.date==='string'?(cfg.freq==='months'||cfg.freq==='years'?t.date.slice(0,7):t.date):''):[]);
+      for(const [date,i] of templateDates(row,Math.max(recurrenceStart(row,start),tail+1),end)){
+        if(!cfg.paycheckOverrides?.[date] && confirmedDates.has(cfg.freq==='months'||cfg.freq==='years'?date.slice(0,7):date))continue;
+        emitScheduled(row,date,i);
       }
     }
     return out.sort((a,b)=>a.date.localeCompare(b.date));
