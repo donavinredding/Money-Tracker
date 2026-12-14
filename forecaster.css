@@ -102,3 +102,8 @@
 .mp-classic-choice .mp-toggle{flex-wrap:wrap}
 .mp-classic-choice .btn{flex:0 0 auto}
 .mp-scenario-kind{font-size:.72rem;color:var(--text-muted)}
+.mp-range-bar{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:.45rem .8rem}
+.mp-ranges{display:flex;gap:.35rem;flex-wrap:wrap}
+.mp-ranges .btn{padding:.38rem .65rem}
+.mp-ranges [aria-pressed=true]{color:var(--accent-primary);border-color:var(--accent-primary);background:var(--bg-hover);font-weight:750}
+.mp-range-bar .mp-check{color:var(--text-main);font-weight:650}

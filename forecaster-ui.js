@@ -5,6 +5,18 @@ const ForecasterUI = (() => {
   const monthDate = new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
   const axisDollars = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
   const selections = new WeakMap();
+  const monthTick=new Intl.DateTimeFormat('en-US',{month:'short',year:'2-digit',timeZone:'UTC'});
+  const groupTick=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
+  const spans=[['week','Week'],['month','Month'],['year','Year'],['three','3 years']];
+  const debtMatcher=/\b(mortgage|mtg|loan|credit[ -]?card|car payment|vehicle payment|debt payment)\b/i;
+  const exclusions=/\b(insurance|escrow only|property tax|refund|reimbursement)\b/i;
+  const debtKey=e=>e.groupId?'group:'+e.groupId:'label:'+String(e.description||e.label||'').trim().toLowerCase();
+  function scheduledDebt(e){
+    if(e.source!=='recurring'||e.cents>=0||e.vaultId)return false;
+    const label=[e.category,e.description,e.label].filter(Boolean).join(' ');
+    return Boolean(e.isDebtPayment||debtMatcher.test(label)&&!exclusions.test(label));
+  }
+
   const longDate = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
   const fmt = n => usd.format((Number(n)||0)/100);
   const labelDate=(s,full=false)=>typeof s==='string'&&valid(s)?(full?longDate:shortDate).format(new Date(s+'T00:00:00Z')):'—';
@@ -64,7 +76,7 @@ const ForecasterUI = (() => {
     const monthBetween=(a,b)=>(Number(a.slice(0,4))-Number(b.slice(0,4)))*12+Number(a.slice(5,7))-Number(b.slice(5,7));
     const cursor=days?Math.max(0,Math.ceil(between(ctx.startDate,s.forecastStart)/days)):Math.max(0,Math.floor(monthBetween(ctx.startDate,s.forecastStart)/months));
     const dates=[];
-    for(let i=cursor;i<cursor+182;i++){
+    for(let i=cursor;i<cursor+3661;i++){
       const date=days?addDays(s.forecastStart,i*days):addMonths(s.forecastStart,i*months);
       if(!valid(date)||date>ctx.endDate)break;
       if(date>=ctx.startDate)dates.push(date);
@@ -111,13 +123,16 @@ const ForecasterUI = (() => {
   function mount(root,app){
     const st=app.state;
     const monthly=document.getElementById('forecasterMonthlyTemplate')?.content.firstElementChild?.cloneNode(true);
-    let grain='day',horizon=35,sample=false,includePay=true,highlight=null;
+    let grain='week',range='month',sample=false,includePay=true,includeDebt=true,sampleDebt=true,highlight=null;
     let draft=null, preview=null, focusDate=null, month=null;
-    let savedOpen=false, settingsOpen=false, tableOpen=false;
+    let savedOpen=false, settingsOpen=false, tableOpen=false, debtOpen=false;
     if(!selections.has(st))selections.set(st,new Set());
     const realEnabled=selections.get(st);
     const sampleEnabled=new Set(['sample-buy','sample-car']);
     const enabled=()=>sample?sampleEnabled:realEnabled;
+    const debtOn=()=>sample?sampleDebt:includeDebt;
+    const debtOverride=()=>new Map(Array.isArray(st.planningDebtOverrides)?st.planningDebtOverrides.filter(row=>Array.isArray(row)&&typeof row[0]==='string'&&typeof row[1]==='boolean'):[]);
+
     const focus=(key)=>root.querySelector(key)?.focus({preventScroll:true});
     const touchDate=date=>{focusDate=date;month=date.slice(0,7)+'-01';};
     const limit=(date,ctx)=>date<ctx.startDate?ctx.startDate:date>ctx.endDate?ctx.endDate:date;
@@ -135,11 +150,28 @@ const ForecasterUI = (() => {
     let editorOpen=false;
     const baseBuffer=()=>sample?10000:Math.max(0,safeNumber(st.planningBufferCents,10000));
     const core=()=>{
-      const startDate=sample?demoDay:sourceDay, endDate=addDays(startDate,horizon-1);
-      const openingCents=sample?62000:Math.round((Number(app.getBalances('CHECKING').ledger)||0)*100);
-      const all=sample?sampleEvents:MoneyPlan.buildEvents(st,{account:'CHECKING',startDate,endDate});
-      return {startDate,endDate,openingCents,bufferCents:baseBuffer(),all,includePay,
-        events:includePay?all:all.filter(e=>!canDeposit(e)||e.certainty==='posted')};
+      const startDate=sample?demoDay:sourceDay;
+      const endDate=range==='week'?addDays(startDate,6):addDays(addMonths(startDate,range==='month'?1:range==='year'?12:36),-1);
+      const posted=sample?[]:app.getOrderedLedger('CHECKING').filter(t=>!['pending','estimated','planned','scheduled'].includes(String(t.status||'').toLowerCase()));
+      const ending=posted.at(-1)?.balance;
+      const opening=ending!=null&&String(ending).trim()&&Number.isFinite(Number(ending))
+        ?Number(ending)
+        :(Number(st.accounts.CHECKING?.verifiedBalance)||0)+posted.reduce((sum,t)=>sum+(Number(t.amount)||0),0);
+      const openingCents=sample?62000:Math.round(opening*100);
+      const all=sample?sampleEvents.filter(e=>e.date<=endDate):MoneyPlan.buildEvents(st,{account:'CHECKING',startDate,endDate,extendRecurring:true});
+      const overrides=debtOverride();
+      const eligible=e=>e.source==='recurring'&&e.cents<0&&!e.vaultId;
+      const debt=e=>eligible(e)&&(overrides.get(debtKey(e))??scheduledDebt(e));
+      const bills=new Map();
+      for(const e of all.filter(eligible)){
+        const key=debtKey(e);
+        if(!bills.has(key))bills.set(key,{name:e.label,automatic:scheduledDebt(e),selected:debt(e)});
+      }
+      // Don't change the actual opening balance or remove pending payments.
+      // Only future scheduled payments are removed for the what-if view.
+      const paid=all.filter(e=>debtOn()||!debt(e));
+      const events=includePay?paid:paid.filter(e=>!canDeposit(e)||e.certainty==='posted');
+      return {startDate,endDate,openingCents,bufferCents:baseBuffer(),all,includePay,events,bills,excludedDebt:all.length-paid.length};
     };
     function evaluate(core,p,{quoteDebt=true}={}){
       const {startDate,endDate}=core;
@@ -295,22 +327,23 @@ const ForecasterUI = (() => {
       const groups=MoneyPlan.group(sim,grain);
       const scroll=add(parent,'div','mp-table-wrap');
       const table=add(scroll,'table','mp-table');
-      const cap=add(table,'caption','', 'Projected Checking · '+({day:'daily',week:'weekly',month:'monthly'}[grain]));
+      const cap=add(table,'caption','', 'Projected Checking · '+({day:'daily',week:'weekly',month:'monthly',year:'yearly'}[grain]));
       const tr=add(add(table,'thead'),'tr');
       for(const label of ['Period','In','Out','Ends at','Low point']){const th=add(tr,'th','',label);th.scope='col';}
       const body=add(table,'tbody');
       for(const g of groups){
         const row=add(body,'tr',g.lowCents<sim.bufferCents?'mp-risk-row':'');
-        const th=add(row,'th','',labelDate(g.date)+(g.endDate&&g.endDate!==g.date?'–'+labelDate(g.endDate):''));th.scope='row';
+        const period=grain==='year'?g.date.slice(0,4):grain==='month'?groupTick.format(new Date(g.date+'T00:00:00Z')):labelDate(g.date)+(g.endDate&&g.endDate!==g.date?'–'+labelDate(g.endDate):'');
+        const th=add(row,'th','',period);th.scope='row';
         add(row,'td','',fmt(g.inCents));add(row,'td','',fmt(Math.abs(g.outCents||0)));
-        add(row,'td','',fmt(g.closingCents));add(row,'td','',fmt(g.lowCents)+' · '+labelDate(g.lowDate));
+        add(row,'td','',fmt(g.closingCents));add(row,'td','',fmt(g.lowCents)+' · '+labelDate(g.lowDate,range==='year'||range==='three'));
       }
     }
     function chart(parent,base,alt,buffer){
       const wrap=add(parent,'div','mp-plot');
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
       svg.setAttribute('viewBox','0 0 420 220');svg.setAttribute('role','img');
-      svg.setAttribute('aria-label','Projected Checking balance. Current forecast low '+fmt(base.lowCents)+' on '+labelDate(base.lowDate)+(alt?'; With selected scenarios low '+fmt(alt.lowCents)+' on '+labelDate(alt.lowDate):'')+'. Selected date '+labelDate(focusDate)+'.');
+      svg.setAttribute('aria-label','Projected Checking balance. '+(debtOn()?'Current forecast':'Without scheduled debt')+' low '+fmt(base.lowCents)+' on '+labelDate(base.lowDate,range==='year'||range==='three')+(alt?'; With selected scenarios low '+fmt(alt.lowCents)+' on '+labelDate(alt.lowDate,range==='year'||range==='three'):'')+'. Selected date '+labelDate(focusDate)+'.');
       const draw=(tag,attr)=>{const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attr))n.setAttribute(k,v);svg.append(n);return n;};
       const text=(x,y,label,anchor='start',className='mp-axis')=>{draw('text',{x,y,'text-anchor':anchor,class:className}).textContent=label;};
       const days=(a,b)=>(Date.parse(a+'T00:00:00Z')-Date.parse(b+'T00:00:00Z'))/86400000;
@@ -327,8 +360,9 @@ const ForecasterUI = (() => {
       draw('rect',{x:65,y:y(buffer),width:323,height:Math.max(0,181-y(buffer)),class:'mp-buffer-band'});
       line(65,y(buffer),388,y(buffer),'mp-buffer-line');line(x(focusDate),34,x(focusDate),181,'mp-date-line');
       text(30,20,'Checking ($)');text(388,20,'Buffer '+fmt(buffer),'end','mp-axis mp-buffer-label');
-      text(65,204,labelDate(base.startDate));text(388,204,labelDate(base.endDate),'end');
-      if(span>=7)text(225,204,labelDate(addDays(base.startDate,Math.floor(span/2))),'middle');
+      const dateTick=d=>span>180?monthTick.format(new Date(d+'T00:00:00Z')):labelDate(d);
+      text(65,204,dateTick(base.startDate));text(388,204,dateTick(base.endDate),'end');
+      if(span>=6)text(225,204,dateTick(addDays(base.startDate,Math.floor(span/2))),'middle');
       for(const [sim,cls] of [[base,'mp-series-base'],[alt,'mp-series-plan']]){
         if(!sim)continue;
         let path='M '+x(base.startDate)+' '+y(sim.openingCents);
@@ -349,7 +383,7 @@ const ForecasterUI = (() => {
       });
       wrap.append(svg);
       const key=add(parent,'div','mp-key');
-      add(key,'span','mp-key-base','Current forecast');
+      add(key,'span','mp-key-base',debtOn()?'Current forecast':'Forecast without debt');
       if(alt)add(key,'span','mp-key-plan','With selected scenarios');
       add(key,'span','mp-key-low','Dots = low balances');
     }
@@ -386,8 +420,8 @@ const ForecasterUI = (() => {
       add(section,'h3','',labelDate(focusDate,true));
       const day=withPlans||current;
       add(section,'p',day.lowCents<base.bufferCents?'mp-warn':'mp-gain',
-        (withPlans?'With selected scenarios: ':'Current forecast: ')+fmt(day.lowCents)+' lowest'+(day.lowCents<base.bufferCents?' · '+fmt(base.bufferCents-day.lowCents)+' below buffer':''));
-      if(withPlans)add(section,'p','mp-muted','Current forecast low: '+fmt(current.lowCents));
+        (withPlans?'With selected scenarios: ':debtOn()?'Current forecast: ':'Forecast without debt: ')+fmt(day.lowCents)+' lowest'+(day.lowCents<base.bufferCents?' · '+fmt(base.bufferCents-day.lowCents)+' below buffer':''));
+      if(withPlans)add(section,'p','mp-muted',(debtOn()?'Current forecast low: ':'Without debt low: ')+fmt(current.lowCents));
       if(day.events.length){
         const list=add(section,'ul','mp-day-events');
         for(const e of day.events)add(list,'li','mp-calendar-row',e.label+' · '+fmt(e.cents)+(e.certainty==='estimated'?' · estimated':''));
@@ -427,7 +461,7 @@ const ForecasterUI = (() => {
       const card=el('article','mp-card '+(sim.lowCents<core.bufferCents?'mp-risk':''));
       const title=add(card,'h3','',p.name);if(p.id===highlight){title.dataset.focusedPlan='yes';title.tabIndex=-1;}
       add(card,'p','mp-badge',sim.lowCents<0?'Projected below $0':sim.lowCents<core.bufferCents?'Below buffer':'At or above buffer');
-      figure(card,'Lowest balance · '+labelDate(sim.lowDate),fmt(sim.lowCents));
+      figure(card,'Lowest balance · '+labelDate(sim.lowDate,range==='year'||range==='three'),fmt(sim.lowCents));
       add(card,'p','mp-muted','Ends at '+fmt(sim.endCents)+(sim.lowCents<core.bufferCents?' · '+fmt(core.bufferCents-sim.lowCents)+' under buffer':''));
       if(note)add(card,'p','mp-warn',note);
       if(p.kind==='purchase'){
@@ -472,13 +506,14 @@ const ForecasterUI = (() => {
       const cfg=core(), baseline=MoneyPlan.simulate(cfg);
       const plans=sample?samplePlans:cleanPlans(st);
       if(!focusDate||focusDate<cfg.startDate||focusDate>cfg.endDate)touchDate(cfg.startDate);
-      const chosen=plans.filter(p=>enabled().has(p.id)||p.id===preview?.id).map(p=>p.id===preview?.id?preview:p);
-      if(preview&&!plans.some(p=>p.id===preview.id))chosen.push(preview);
+      const selected=plans.filter(p=>enabled().has(p.id)||p.id===preview?.id).map(p=>p.id===preview?.id?preview:p);
+      if(preview&&!plans.some(p=>p.id===preview.id))selected.push(preview);
+      const chosen=selected.filter(p=>debtOn()||p.kind!=='debt');
       const classic=sample?[]:classicRows(st.scenarios);
-      const classicModel=classicImpact(cfg,classic,app);
+      const classicModel=classicImpact(cfg,debtOn()?classic:classic.filter(p=>p.type!=='loan'&&!(p.type==='bill'&&cfg.bills.get('group:'+p.groupId)?.selected)),app);
       const outcome=chosen.length||classicModel.affects.size?combined(cfg,chosen,classicModel):null;
       const enabledCount=chosen.length+classicModel.affects.size;
-      root.monthlyPlanDelta=sample?0:chosen.reduce((sum,p)=>sum-(p.kind==='monthly'||p.kind==='debt'&&p.frequency==='monthly'?p.cents/100:0),0);
+      root.monthlyPlanDelta=sample?0:selected.reduce((sum,p)=>sum-(p.kind==='monthly'||p.kind==='debt'&&p.frequency==='monthly'?p.cents/100:0),0);
       const alt=outcome?.sim;
       const shown=alt||baseline;
       const active=chosen.find(p=>p.id===highlight)||chosen[0]||null;
@@ -491,11 +526,22 @@ const ForecasterUI = (() => {
       },'btn btn-sm');sampleButton.dataset.sample='yes';sampleButton.hidden=editorOpen;
       if(editorOpen){form(root,cfg);return;}
       const section=add(root,'section','mp-card mp-graph-card');section.setAttribute('aria-label','Compare forecasts');
+      const bar=add(section,'div','mp-range-bar');
+      const rangeButtons=add(bar,'div','mp-ranges');rangeButtons.setAttribute('role','group');rangeButtons.setAttribute('aria-label','Timeline range');
+      for(const [value,label] of spans){
+        const b=btn(rangeButtons,label,()=>{range=value;grain={week:'day',month:'week',year:'month',three:'year'}[value];paint();focus('[data-timeline-range="'+value+'"]');});
+        b.dataset.timelineRange=value;b.setAttribute('aria-pressed',String(value===range));
+      }
+      const debtSwitch=el('input');debtSwitch.type='checkbox';debtSwitch.checked=debtOn();debtSwitch.id='mp-include-debt';
+      const debtLabel=add(bar,'label','mp-check');debtLabel.append(debtSwitch,document.createTextNode(' Include debt payments'));
+      debtSwitch.addEventListener('change',()=>{if(sample)sampleDebt=debtSwitch.checked;else includeDebt=debtSwitch.checked;paint();focus('#mp-include-debt');});
       const outlook=add(section,'div','mp-outlook');outlook.setAttribute('aria-live','polite');
+      if(!debtOn())add(outlook,'p','mp-warn','What-if: scheduled debt and extra payments excluded. Posted balances and pending payments are unchanged.');
+
       const risk=shown.lowCents<cfg.bufferCents;
       add(outlook,'h3','',risk?'Drops below your buffer':'Stays at or above your buffer');
-      add(outlook,'p',risk?'mp-warn':'mp-gain','Lowest projected: '+fmt(shown.lowCents)+' on '+labelDate(shown.lowDate)+(risk?' · '+fmt(cfg.bufferCents-shown.lowCents)+' below buffer':''));
-      add(outlook,'p','mp-muted',alt?'Current forecast low: '+fmt(baseline.lowCents)+' · '+enabledCount+(enabledCount===1?' scenario':' scenarios')+' on the graph':'Turn on a dated scenario to add a second line.');
+      add(outlook,'p',risk?'mp-warn':'mp-gain','Lowest projected: '+fmt(shown.lowCents)+' on '+labelDate(shown.lowDate,range==='year'||range==='three')+(risk?' · '+fmt(cfg.bufferCents-shown.lowCents)+' below buffer':''));
+      add(outlook,'p','mp-muted',alt?(debtOn()?'Current forecast low: ':'Without debt low: ')+fmt(baseline.lowCents)+' · '+enabledCount+(enabledCount===1?' scenario':' scenarios')+' on the graph':'Turn on a dated scenario to add a second line.');
       const toolbar=el('div','mp-controls mp-main-controls');
       const tryPlan=btn(toolbar,'Try a plan',()=>{if(preview){app.showToast('Save or discard the scenario preview first.');return;}draft=null;editorOpen=true;paint();focus('[name=name]');},'btn btn-primary');tryPlan.dataset.tryPlan='yes';
       if(!sample)btn(toolbar,'Add monthly scenario',()=>app.openAddScenarioModal());
@@ -504,8 +550,9 @@ const ForecasterUI = (() => {
         const cells=add(toggles,'div','mp-toggle-scroll');
         plans.forEach((p,i)=>{
           const lab=add(cells,'label','mp-toggle'), box=el('input');box.type='checkbox';
-          box.dataset.scenarioToggle=String(i);box.checked=enabled().has(p.id)||preview?.id===p.id;
-          lab.append(box,el('span','',p.name));
+          box.dataset.scenarioToggle=String(i);box.checked=enabled().has(p.id)||preview?.id===p.id;box.disabled=!debtOn()&&p.kind==='debt';
+          box.setAttribute('aria-label',p.name);
+          lab.append(box,el('span','',p.name));if(box.disabled)add(lab,'small','mp-scenario-kind','Debt off');
           box.addEventListener('change',()=>{
             if(box.checked)enabled().add(p.id);else{enabled().delete(p.id);if(preview?.id===p.id)preview=null;}
             if(box.checked)highlight=p.id;
@@ -520,7 +567,8 @@ const ForecasterUI = (() => {
           box.dataset.classicToggle=String(i);
           lab.append(box,el('span','',name));
           const dateBased=['bill','paycheck'].includes(scenario.type)||valid(scenario.forecastStart);
-          const status=!dateBased?'Monthly only':scenario.active&&!classicModel.affects.has(scenario.id)?'No change in view':'Dated';
+          box.disabled=!debtOn()&&(scenario.type==='loan'||scenario.type==='bill'&&cfg.bills.get('group:'+scenario.groupId)?.selected);
+          const status=box.disabled?'Debt off':!dateBased?'Monthly only':scenario.active&&!classicModel.affects.has(scenario.id)?'No change in view':'Dated';
           add(lab,'small','mp-scenario-kind',status);
           box.setAttribute('aria-label',name);
           box.addEventListener('change',()=>{scenario.active=box.checked;app.saveState();paint();focus('[data-classic-toggle="'+i+'"]');});
@@ -543,7 +591,7 @@ const ForecasterUI = (() => {
       const side=add(pair,'div','mp-calendar-side');
       calendar(side,cfg,shown);daySummary(side,baseline,alt);
       const data=details(section,'Show balance table');data.open=tableOpen;data.addEventListener('toggle',()=>{tableOpen=data.open;});
-      const grp=field(data,'Group table by',select('grain',[['day','Day'],['week','Week'],['month','Month']],grain));
+      const grp=field(data,'Group table by',select('grain',[['day','Day'],['week','Week'],['month','Month'],['year','Year']],grain));
       grp.addEventListener('change',()=>{grain=grp.value;tableOpen=true;paint();focus('[name=grain]');});
       projectionTable(data,shown);
       const notes=outcome?.notes||classicModel.notes;
@@ -566,15 +614,25 @@ const ForecasterUI = (() => {
       figure(stats,'Next expected payday',upcoming?labelDate(upcoming.date):'Not scheduled');
       figure(stats,'Last CSV import',sample?'Sample data':labelDate(String(st.lastImportDate||'').slice(0,10),true));
       const flags=add(settings,'div','mp-controls');
-      const windowSelect=field(flags,'Forecast window',select('window',[['35','35 days'],['90','90 days'],['180','180 days']],String(horizon)));
-      windowSelect.addEventListener('change',()=>{horizon=Number(windowSelect.value);settingsOpen=true;paint();focus('[name=window]');});
+      if(!sample){
+        const debtSettings=details(settings,'Which scheduled bills count as debt?');
+        debtSettings.open=debtOpen;debtSettings.addEventListener('toggle',()=>{debtOpen=debtSettings.open;});
+        add(debtSettings,'p','mp-muted','Mortgage, loan and credit-card payments are suggested by name. Check or uncheck any scheduled Checking bill here. No transaction is edited.');
+        add(debtSettings,'p','mp-muted','The switch affects the graph, calendar and balance table. The monthly calculator still uses your monthly inputs and selected scenarios.');
+        if(!cfg.bills.size)add(debtSettings,'p','mp-muted','No scheduled Checking payments are in this date range.');
+        [...cfg.bills.entries()].sort((a,b)=>Number(b[1].selected)-Number(a[1].selected)||a[1].name.localeCompare(b[1].name)).forEach(([key,bill])=>{
+          const box=el('input');box.type='checkbox';box.checked=bill.selected;box.dataset.debtKey=key;
+          const label=add(debtSettings,'label','mp-check');label.append(box,document.createTextNode(bill.name+(bill.automatic?' (suggested)':'')));
+          box.addEventListener('change',()=>{const m=debtOverride();m.set(key,box.checked);st.planningDebtOverrides=[...m];app.saveState();settingsOpen=true;debtOpen=true;paint();[...root.querySelectorAll('[data-debt-key]')].find(b=>b.dataset.debtKey===key)?.focus({preventScroll:true});});
+        });
+      }
       const buffer=field(flags,'Checking buffer ($)',num('buffer',cfg.bufferCents/100));buffer.disabled=sample;
       buffer.addEventListener('change',()=>{const value=cash(buffer.value);if(value===null){app.showToast('Enter a valid nonnegative buffer.');return;}st.planningBufferCents=value;app.saveState();settingsOpen=true;paint();focus('[name=buffer]');});
       const inc=el('input');inc.type='checkbox';inc.checked=includePay;inc.id='mp-estimated-income';const incl=add(flags,'label','mp-check');incl.append(inc,document.createTextNode(' Include estimated pay'));
       inc.addEventListener('change',()=>{includePay=inc.checked;settingsOpen=true;paint();focus('#mp-estimated-income');});
       const info=details(root,'What is included and what is an estimate?');
       add(info,'p','mp-muted','Starts with the posted Checking ledger. Pending and future entries are modeled separately. Transfers affect Checking but are not earnings. Untimed charges are assumed to happen before expected deposits unless you mark a plan as after income. Unscheduled spending is not guessed.');
-      add(info,'p','mp-muted','The second line includes all checked, dated scenarios together. Undated monthly estimates don’t change your Checking forecast. Paycheck delays are applied before payday-linked spending. The balance graph shows daily closing amounts; the dots mark lows that can happen earlier in a day.');
+      add(info,'p','mp-muted','The second line includes all checked, dated scenarios together. Undated monthly estimates don’t change your Checking forecast. Paycheck delays are applied before payday-linked spending. Long ranges extend saved recurring rules where available; unscheduled spending is not included. The balance graph shows daily closing amounts; the dots mark lows that can happen earlier in a day.');
       add(info,'p','mp-muted','Debt estimates assume a fixed rate, fixed required principal-and-interest payment, no fees, no new card charges, and extra payments applied to principal after interest due. Dated extras count on the next modeled due date. Daily card accrual, promo rates and changing minimums can differ. Use lender figures for an actual payoff.');
       const link=el('a','mp-help-link','How extra principal payments are applied (CFPB)');link.href='https://files.consumerfinance.gov/f/documents/cfpb_checklist_monthly_mortgage_payment.pdf';link.target='_blank';link.rel='noopener noreferrer';info.append(link);
     }
