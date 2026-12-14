@@ -17,6 +17,7 @@ const {chromium}=require('playwright');
   assert.equal(await p.locator('#scenarioTypeInput').inputValue(),'bill');
   await p.locator('#modalContainer').getByRole('button',{name:'Close',exact:true}).click();
   await panel.getByRole('button',{name:'Try sample',exact:true}).click();
+  await panel.locator('[data-explore-section] > summary').click();
   const slider=panel.getByRole('slider',{name:'Inspect forecast date',exact:true});
   await slider.focus();await slider.press('ArrowRight');
   assert.match(await panel.locator('.mp-timeline-readout').innerText(),/Apr 7, 2027/);
@@ -31,7 +32,7 @@ const {chromium}=require('playwright');
   await svg.scrollIntoViewIfNeeded();
   const geo=await svg.evaluate(el=>{
     const m=el.getScreenCTM();const point=(x,y)=>new DOMPoint(x,y).matrixTransform(m);
-    const a=point(65,100),b=point(388,100);
+    const a=point(56,100),b=point(el.viewBox.baseVal.width-24,100);
     return {x:a.x,y:a.y,end:b.x};
   });
   if(width<700){

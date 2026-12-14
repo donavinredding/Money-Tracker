@@ -31,11 +31,13 @@ assert.equal(E.group(E.simulate({...opts,openingCents:20000,events:extended}),'y
   });
   await p.locator('#tabStrip [data-tab=forecaster]').click();
   const planner=p.locator('#moneyPlanner'), selectDate=d=>planner.locator('[data-forecast-day="'+d+'"]').click(), day=()=>planner.locator('.mp-day-summary').innerText();
+  await planner.locator('[data-calendar-section] > summary').click();
   const master=planner.getByRole('checkbox',{name:'Include debt payments',exact:true});
   const car=planner.getByRole('checkbox',{name:'Extra toward car',exact:true});
   await car.check();
   await selectDate(dates.next);
   assert.match(await day(),/With selected scenarios: \$360\.00 lowest[\s\S]*Current forecast low: \$460\.00/);
+  await planner.getByText('Forecast settings & starting balances',{exact:true}).click();
   await master.uncheck();
   assert.match(await day(),/Forecast without debt: \$850\.00 lowest/);
   assert.match(await planner.locator('.mp-outlook').innerText(),/pending payments are unchanged/);
@@ -43,7 +45,6 @@ assert.equal(E.group(E.simulate({...opts,openingCents:20000,events:extended}),'y
   await selectDate(dates.d);
   assert.match(await day(),/Credit card payment · -\$100\.00/);
   assert.doesNotMatch(await day(),/US BANK HOME MTG/);
-  await planner.getByText('Forecast settings & starting balances',{exact:true}).click();
   await planner.getByText('Which scheduled bills count as debt?',{exact:true}).click();
   await planner.getByRole('checkbox',{name:'US BANK HOME MTG (suggested)',exact:true}).uncheck();
   await selectDate(dates.next);
@@ -73,6 +74,7 @@ assert.equal(E.group(E.simulate({...opts,openingCents:20000,events:extended}),'y
    if(u==='years')assert.ok([365*n,365*n+1,365*n+2,365*n+3].includes(daysBetween(dates.today,last)+1));
    assert.match(await planner.locator('.mp-table').innerText(),/Low point/);
   }
+  await planner.locator('[data-explore-section] > summary').click();
   assert.equal(await planner.getByRole('slider',{name:'Inspect forecast date'}).isDisabled(),true);
   assert.equal(await planner.getByRole('button',{name:'Day ›',exact:true}).isDisabled(),true);
   assert.equal(await planner.getByRole('button',{name:'Next activity',exact:true}).isDisabled(),true);

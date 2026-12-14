@@ -30,6 +30,7 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
   await p.locator('#tabStrip [data-tab=forecaster]').click();
   const planner=p.locator('#moneyPlanner');
   const box=n=>planner.getByRole('checkbox',{name:n,exact:true});
+  await planner.locator('[data-calendar-section] > summary').click();
   const at=n=>planner.locator('[data-forecast-day="'+n+'"]').click();
   const day=()=>planner.locator('.mp-day-summary').innerText();
   const path=()=>planner.locator('path.mp-series-plan').getAttribute('d');

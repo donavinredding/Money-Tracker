@@ -131,3 +131,38 @@
 .mp-explore .mp-field{max-width:10rem}
 .mp-inspected-whisker{stroke:var(--mp-series);stroke-width:1;stroke-dasharray:2 3}
 .mp-after-balance{display:block;color:var(--text-muted);font-size:.8rem}
+
+/* Graph-first view: the same cards as the dashboard, with tools on demand. */
+#moneyPlanner{max-width:1120px;margin-inline:auto;gap:.8rem}
+.mp-view-controls,.mp-date-form{display:grid;gap:.6rem;min-width:0}
+.mp-range-bar{align-items:end}
+.mp-range-form{flex:0 1 auto}
+.mp-range-form .mp-field:first-child{width:5rem}
+.mp-range-form .mp-field:nth-child(2){min-width:6rem}
+.mp-view-actions,.mp-date-fields{display:flex;gap:.5rem;align-items:end;flex-wrap:wrap;min-width:0}
+.mp-date-fields .mp-field{flex:0 1 12rem}
+.mp-date-form{max-width:36rem}
+.mp-date-form > .mp-field{max-width:14rem}
+.mp-date-form > .btn{justify-self:start}
+.mp-date-form [role=status]:empty{display:none}
+.mp-date-form input[type=date]{color-scheme:dark}
+.mp-graph-card{gap:.65rem}
+.mp-graph-heading{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:.25rem .75rem}
+.mp-graph-heading .mp-range-dates{margin:0;font-size:.85rem}
+.mp-plot svg{max-height:none}
+.mp-graph-card .mp-details{border:0;padding:.1rem 0}
+.mp-graph-card .mp-details summary{font-size:.87rem;color:var(--text-muted)}
+.mp-explore{margin-top:.45rem}
+.mp-outlook h3{font-size:1.03rem}
+.mp-outlook :is(p,h3){margin:0}
+.mp-toggles,.mp-workflow-details,#moneyPlanner > .mp-details{background:var(--bg-surface);border-radius:var(--radius-md)}
+.mp-toggles legend{font-size:.92rem;font-weight:700;color:var(--text-main)}
+#moneyPlanner > .mp-details > summary{padding-block:.45rem}
+.mp-workflow-details .mp-graph-pair,.mp-workflow-details .mp-move{margin-top:.5rem}
+#moneyPlanner > .mp-monthly{margin-top:0}
+@media(max-width:620px){
+  .mp-range-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem}
+  .mp-view-actions{justify-content:space-between}
+  .mp-range-form{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto}
+  .mp-range-form .mp-field:first-child{width:auto}
+}
