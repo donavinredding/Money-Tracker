@@ -3598,7 +3598,7 @@ class MoneyTrackerApp {
           </div>` : this.creditCardEstimateHTML(c, today)}
       </article>`).join('') + (cards.length ? `
         <p class="mt-card-note">Card estimates assume no new charges, a steady payment, monthly interest and the split you enter. Your issuer may split payments differently. Update the balances from each statement; a checking CSV can’t tell how the card applied your payment.</p>
-        <p class="mt-card-note">Cards are tracked separately from the loan snowball. Keep one payment per card in Calendar → Manage recurring for the Checking forecast. Saving a card here doesn’t create a second bill.</p>` : '');
+        <p class="mt-card-note">Cards are tracked separately from the loan snowball. For Checking, link the card to its existing monthly payment in Forecaster. Saving a card here doesn’t create a new bill.</p>` : '');
   }
 
   openCreditCardEditor(btn) {
@@ -6740,10 +6740,10 @@ class MoneyTrackerApp {
     ).join('');
 
     const hasReminder = v.reminderDays > 0;
-    const links = Array.isArray(this.state.planningLoanLinks) ? this.state.planningLoanLinks : [];
-    const linked = links.find(link => link.groupId === v.groupId);
-    const candidateLoans = this.state.loans.filter(loan => !(Number(loan.escrow) > 0)
-      && !links.some(link => link.loanId === String(loan.id) && link.groupId !== v.groupId));
+    const {raw, active, byDebt} = MoneyDebtLinks.model(this.state);
+    const linked = raw.find(link => link.groupId === v.groupId);
+    const candidateDebts = [...byDebt.values()].filter(debt =>
+      !active.some(link => link.loanId === debt.id && link.groupId !== v.groupId));
 
     this.openModal(`
     <div class="modal-overlay active">
@@ -6788,15 +6788,15 @@ class MoneyTrackerApp {
             </select></div>
           </div>
 
-          ${candidateLoans.length ? `
+          ${candidateDebts.length ? `
             <details id="recLoanBreakdown" ${linked ? 'open' : ''} style="padding:.65rem; border:1px solid var(--border-subtle); border-radius:var(--radius-sm);">
               <summary>Loan payment breakdown</summary>
-              <label class="stat-label" for="recLinkedLoan">Link a saved loan (optional)</label>
+              <label class="stat-label" for="recLinkedLoan">Link a saved debt (optional)</label>
               <select id="recLinkedLoan" data-ui-change="h13">
-                <option value="">No linked loan</option>
-                ${candidateLoans.map(loan => `<option value="${this.escapeHtml(loan.id)}" ${linked?.loanId === String(loan.id) ? 'selected' : ''}>${this.escapeHtml(loan.name)}</option>`).join('')}
+                <option value="">No linked debt</option>
+                ${candidateDebts.map(debt => `<option value="${this.escapeHtml(debt.id)}" ${linked?.loanId === debt.id ? 'selected' : ''}>${this.escapeHtml(MoneyDebtLinks.label(debt))}</option>`).join('')}
               </select>
-              <p style="color:var(--text-muted); font-size:.75rem; margin-top:.4rem;">Enter the full bank debit above, including the fee saved on the loan.</p>
+              <p style="color:var(--text-muted); font-size:.75rem; margin-top:.4rem;">Enter the full bank debit above, including any fee or escrow.</p>
               <p id="recLoanAmounts" role="status" style="color:var(--text-main); font-size:.8rem; margin-top:.25rem;"></p>
             </details>` : ''}
           <!-- NEW REMINDER TOGGLE -->
@@ -6843,12 +6843,17 @@ class MoneyTrackerApp {
       && document.getElementById('recFreq').value === 'months' && Number(document.getElementById('recInterval').value) === 1;
     panel.hidden = !eligible;
     const select = document.getElementById('recLinkedLoan');
-    const loan = this.state.loans.find(l => String(l.id) === select.value);
+    const debt = MoneyDebtLinks.debts(this.state).get(select.value);
     const next = document.getElementById('recLoanAmounts');
     const amount = document.getElementById('recAmount').valueAsNumber;
-    if (!loan || !Number.isFinite(amount)) { next.textContent = ''; return; }
-    const fee = this.getLoanPaymentFee(loan);
+    if (!debt || !Number.isFinite(amount)) { next.textContent = ''; return; }
     const total = Math.abs(amount);
+    if (!debt.modelsPayoff) {
+      next.textContent = moneyUSD.format(total) + ' from Checking · ' + (debt.kind === 'card'
+        ? 'card payoff estimated separately' : 'includes escrow; no final payment estimated');
+      return;
+    }
+    const fee = this.getLoanPaymentFee(debt.record);
     next.textContent = moneyUSD.format(total) + ' from Checking · ' + moneyUSD.format(fee)
       + ' fee · ' + moneyUSD.format(Math.max(0, total - fee)) + ' toward principal and interest';
   }
@@ -7000,22 +7005,22 @@ class MoneyTrackerApp {
     const finalGroupId = groupId || `rec_${Date.now()}`;
     this.updateRecurringLoanBreakdown();
     const linkField = document.getElementById('recLinkedLoan');
-    const linkEligible = acc === 'CHECKING' && !['Income', 'Transfers'].includes(cat) && freq === 'months' && interval === 1;
+    const linkEligible = MoneyDebtLinks.isMonthlyExpense({account:acc,category:cat,amount:amt,freq,interval});
     const loanId = linkEligible ? linkField?.value : '';
-    const links = Array.isArray(this.state.planningLoanLinks) ? this.state.planningLoanLinks : [];
+    const {raw:links,active,byDebt} = MoneyDebtLinks.model(this.state);
     if (loanId) {
-      const loan = this.state.loans.find(l => String(l.id) === loanId);
-      if (!loan || Number(loan.escrow) > 0 || links.some(l => l.loanId === loanId && l.groupId !== finalGroupId)) {
-        this.showToast('Choose an available loan without escrow.');
+      const debt = byDebt.get(loanId);
+      if (!debt || active.some(l => l.loanId === loanId && l.groupId !== finalGroupId)) {
+        this.showToast('Choose an available saved debt.');
         return;
       }
-      if (Math.round(Math.abs(amt) * 100) <= Math.round(this.getLoanPaymentFee(loan) * 100)) {
+      if (debt.modelsPayoff && Math.round(Math.abs(amt) * 100) <= Math.round(this.getLoanPaymentFee(debt.record) * 100)) {
         this.showToast('Enter the full payment, including the fee. It must be more than the fee.');
         return;
       }
     }
     if (linkField || !linkEligible) {
-      const others = links.filter(l => l.groupId !== finalGroupId);
+      const others = links.filter(l => l.groupId !== finalGroupId && (!loanId || l.loanId !== loanId));
       if (loanId) others.push({loanId, groupId: finalGroupId});
       this.state.planningLoanLinks = others;
     }

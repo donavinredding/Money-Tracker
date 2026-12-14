@@ -174,7 +174,9 @@ const ForecasterUI = (() => {
     const enabled=()=>sample?sampleEnabled:realEnabled;
     const debtOn=()=>sample?sampleDebt:includeDebt;
     const loans=()=>Array.isArray(st.loans)?st.loans.filter(l=>l&&l.id!=null):[];
-    const loanLinks=()=>sample||!Array.isArray(st.planningLoanLinks)?[]:st.planningLoanLinks.filter(l=>l&&typeof l.loanId==='string'&&typeof l.groupId==='string');
+    let debtModel;
+    const debtLinks=()=>sample?[]:debtModel.active;
+    const loanLinks=()=>debtLinks().filter(link=>debtModel.byDebt.get(link.loanId)?.modelsPayoff);
     const projected=(normal,extra)=>typeof MoneyPayoff==='undefined'||!debtOn()||!loanLinks().length
       ?{events:normal,extras:extra,milestones:[],results:[],notes:[]}
       :MoneyPayoff.linkedPayments(normal,extra,loans(),loanLinks(),sourceDay);
@@ -297,13 +299,13 @@ const ForecasterUI = (() => {
       const openingCents=sample?62000:Math.round(opening*100);
       const all=sample?sampleEvents.filter(e=>e.date<=endDate):MoneyPlan.buildEvents(st,{account:'CHECKING',startDate,endDate,extendRecurring:true});
       const overrides=debtOverride();
-      const eligible=e=>e.source==='recurring'&&e.cents<0&&!e.vaultId;
-      const groups=new Set(loanLinks().map(l=>l.groupId));
-      const debt=e=>eligible(e)&&(groups.has(e.groupId)||(overrides.get(debtKey(e))??scheduledDebt(e)));
+      const eligible=e=>e.source==='recurring'&&e.cents<0&&!e.vaultId&&e.kind!=='transfer';
+      const groups=new Set(debtLinks().map(l=>l.groupId));
+      const debt=e=>eligible(e)&&(groups.has(String(e.groupId))||(overrides.get(debtKey(e))??scheduledDebt(e)));
       const bills=new Map();
       for(const e of all.filter(eligible)){
         const key=debtKey(e);
-        if(!bills.has(key))bills.set(key,{name:e.label,automatic:scheduledDebt(e),selected:debt(e)});
+        if(!bills.has(key))bills.set(key,{name:e.label,automatic:scheduledDebt(e),linked:groups.has(String(e.groupId)),selected:debt(e)});
       }
       // Don't change the actual opening balance or remove pending payments.
       // Only future scheduled payments are removed for the what-if view.
@@ -782,34 +784,67 @@ const ForecasterUI = (() => {
       if(sample)return;
       const setup=details(parent,'Link car or card payments');
       setup.open=linksOpen;setup.addEventListener('toggle',()=>{linksOpen=setup.open;});
-      const known=loans().filter(l=>!(Number(l.escrow)>0));
-      const recurring=new Map();
-      for(const t of st.transactions||[]){
-        if(t?.account!=='CHECKING'||!t.groupId||Number(t.amount)>=0||String(t.status).toLowerCase()!=='estimated'||t.vaultId||t.deletedAt)continue;
-        if(t.ruleConfig?.freq&&t.ruleConfig.freq!=='months'||Number(t.ruleConfig?.interval||1)!==1)continue;
-        recurring.set(String(t.groupId),String(t.nickname||t.description||'Checking payment'));
-      }
-      const links=loanLinks();
-      add(setup,'p','mp-muted','Link a monthly Checking bill to a saved debt. Use the full bank debit, including any fee. The fee comes out of Checking but doesn’t pay down the loan. Your scheduled bill stays on the calendar.');
-      if(!known.length)add(setup,'p','mp-muted','First add a car loan or credit card under Debt Payoff, with its current balance and APR.');
-      if(!recurring.size)add(setup,'p','mp-muted','First schedule a monthly payment in Checking on the Calendar.');
-      if(known.length&&recurring.size){
+      const {byDebt,byBill,active,raw}=debtModel;
+      const {debtToBill,billToDebt}=MoneyDebtLinks.suggestions(debtModel);
+      add(setup,'p','mp-muted','Debts come from Debt Payoff; payments come from monthly expenses scheduled in Checking. A unique name match is suggested, but nothing is linked until you confirm.');
+      if(!byDebt.size)add(setup,'p','mp-muted','Add a loan or credit card in Tools → Debt Payoff.');
+      if(!byBill.size)add(setup,'p','mp-muted','Add a monthly Checking payment in Calendar → Manage recurring.');
+      if(byDebt.size&&byBill.size){
         const controls=add(setup,'div','mp-controls');
-        const loan=field(controls,'Loan or credit card',select('linkedLoan',[['','Choose a saved debt'],...known.map(l=>[String(l.id),String(l.name||'Debt')])],''));
-        const bill=field(controls,'Monthly payment in Checking',select('linkedBill',[['','Choose a scheduled bill'],...[...recurring.entries()].sort((a,b)=>a[1].localeCompare(b[1]))],''));
-        loan.addEventListener('change',()=>{bill.value=links.find(l=>l.loanId===loan.value)?.groupId||'';});
+        const loan=field(controls,'Saved debt',select('linkedLoan',[['','Choose a saved debt'],...[...byDebt.values()].map(d=>[d.id,MoneyDebtLinks.label(d)])],''));
+        const bill=field(controls,'Monthly payment in Checking',select('linkedBill',[['','Choose a scheduled bill'],...[...byBill.values()].map(b=>[b.id,b.label])],''));
+        const message=add(setup,'p','mp-muted');message.setAttribute('role','status');
+        let manualLoan=false,manualBill=false;
+        function explain(suggested=false){
+          const d=byDebt.get(loan.value);
+          if(!d){message.textContent='';return;}
+          const prefix=suggested?'Name match suggested. ':'';
+          message.textContent=prefix+(d.modelsPayoff
+            ?'Use the full Checking debit, including any fee. The loan can show an estimated final payment.'
+            :d.kind==='card'
+              ?'The scheduled payment counts once as debt in Checking. Card payoff stays in Debt Payoff.'
+              :'The scheduled payment stays intact, including escrow. No final payment is estimated here.');
+        }
+        loan.addEventListener('change',()=>{
+          manualLoan=!!loan.value;
+          const existing=active.find(l=>l.loanId===loan.value)?.groupId;
+          const suggested=debtToBill.get(loan.value);
+          if(existing||!manualBill)bill.value=existing||suggested||'';
+          explain(!existing&&!!suggested&&bill.value===suggested);
+        });
+        bill.addEventListener('change',()=>{
+          manualBill=!!bill.value;
+          const existing=active.find(l=>l.groupId===bill.value)?.loanId;
+          const suggested=billToDebt.get(bill.value);
+          if(!manualLoan)loan.value=existing||suggested||'';
+          explain(!existing&&!!suggested&&loan.value===suggested);
+        });
         const saveLink=btn(controls,'Link payment',()=>{
-          if(!loan.value||!bill.value){app.showToast('Choose a debt and a scheduled payment.');return;}
-          if(links.some(l=>l.groupId===bill.value&&l.loanId!==loan.value)){app.showToast('That payment is already linked to another debt.');return;}
-          st.planningLoanLinks=[...links.filter(l=>l.loanId!==loan.value),{loanId:loan.value,groupId:bill.value}];
-          app.saveState();linksOpen=true;paint();focus('#mp-payoff-summary');
+          if(!byDebt.has(loan.value)||!byBill.has(bill.value)){message.textContent='Choose a saved debt and a scheduled payment.';return;}
+          if(active.some(l=>l.groupId===bill.value&&l.loanId!==loan.value)){
+            message.textContent='That payment is already linked to another debt. Unlink it first.';return;
+          }
+          const before=st.planningLoanLinks;
+          st.planningLoanLinks=[...raw.filter(l=>l.loanId!==loan.value&&l.groupId!==bill.value),{loanId:loan.value,groupId:bill.value}];
+          if(!app._flushState()){
+            st.planningLoanLinks=before;message.textContent='Could not save this link. No changes were made.';return;
+          }
+          app.showToast('Payment linked');linksOpen=true;paint();focus('[data-link-payment]');
         },'btn btn-primary');saveLink.dataset.linkPayment='yes';
       }
-      for(const l of links){
+      for(const l of raw){
         const row=add(setup,'div','mp-controls mp-link-row');
-        const name=known.find(k=>String(k.id)===l.loanId)?.name||'Unavailable debt';
-        add(row,'span','',name+' → '+(recurring.get(l.groupId)||'Missing monthly bill'));
-        const b=btn(row,'Unlink',()=>{st.planningLoanLinks=links.filter(x=>x!==l);app.saveState();linksOpen=true;paint();focus('[data-link-payment]');});
+        const debt=byDebt.get(l.loanId);
+        const name=debt?.label||'Unavailable debt';
+        const prefix=debt?.kind==='card'?' · Credit card':debt&&!debt.modelsPayoff?' · Includes escrow':'';
+        const billName=byBill.get(l.groupId)?.label||'Missing monthly Checking payment';
+        add(row,'span','',name+' → '+billName+prefix+(active.includes(l)?'':' (inactive)'));
+        const b=btn(row,'Unlink',()=>{
+          const before=st.planningLoanLinks;
+          st.planningLoanLinks=raw.filter(x=>x!==l);
+          if(!app._flushState()){st.planningLoanLinks=before;return;}
+          linksOpen=true;paint();focus('[data-link-payment]');
+        });
         b.setAttribute('aria-label','Unlink '+name);
       }
     }
@@ -861,6 +896,7 @@ const ForecasterUI = (() => {
     function paint(){
       root.replaceChildren();
       if(typeof MoneyPlan==='undefined'){add(root,'p','mp-warn','Forecaster components did not load. Refresh once to try again.');return;}
+      debtModel=MoneyDebtLinks.model(st);
       const cfg=core();
       const modelCore=debtOn()&&loanLinks().length?core(true):cfg;
       const baseModel=projected(modelCore.events,[]);
@@ -1009,12 +1045,12 @@ const ForecasterUI = (() => {
       if(!sample){
         const debtSettings=details(settings,'Which scheduled bills count as debt?');
         debtSettings.open=debtOpen;debtSettings.addEventListener('toggle',()=>{debtOpen=debtSettings.open;});
-        add(debtSettings,'p','mp-muted','Mortgage, loan and credit-card payments are suggested by name. Check or uncheck any scheduled Checking bill here. No transaction is edited.');
+        add(debtSettings,'p','mp-muted','Linked payments count as debt automatically. For unlinked bills, review the suggestions or choose which ones to include. No transaction is edited.');
         add(debtSettings,'p','mp-muted','The switch affects the graph, calendar and balance table. The monthly calculator still uses your monthly inputs and selected scenarios.');
         if(!cfg.bills.size)add(debtSettings,'p','mp-muted','No scheduled Checking payments are in this date range.');
         [...cfg.bills.entries()].sort((a,b)=>Number(b[1].selected)-Number(a[1].selected)||a[1].name.localeCompare(b[1].name)).forEach(([key,bill])=>{
-          const box=el('input');box.type='checkbox';box.checked=bill.selected;box.dataset.debtKey=key;
-          const label=add(debtSettings,'label','mp-check');label.append(box,document.createTextNode(bill.name+(bill.automatic?' (suggested)':'')));
+          const box=el('input');box.type='checkbox';box.checked=bill.selected;box.disabled=bill.linked;box.dataset.debtKey=key;
+          const label=add(debtSettings,'label','mp-check');label.append(box,document.createTextNode(bill.name+(bill.linked?' (linked debt)':bill.automatic?' (suggested)':'')));
           box.addEventListener('change',()=>{const m=debtOverride();m.set(key,box.checked);st.planningDebtOverrides=[...m];app.saveState();settingsOpen=true;debtOpen=true;paint();[...root.querySelectorAll('[data-debt-key]')].find(b=>b.dataset.debtKey===key)?.focus({preventScroll:true});});
         });
       }
