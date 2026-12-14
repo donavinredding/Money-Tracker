@@ -3611,32 +3611,32 @@ class MoneyTrackerApp {
     const esc = v => this.escapeHtml(String(v ?? ''));
     const field = (label, name, type, value, options='') =>
       `<label><span class="stat-label">${label}</span><input name="${name}" type="${type}" value="${esc(value)}" ${options}></label>`;
-    const money = 'min="0" max="999999999" step="0.01" inputmode="decimal"';
+    const money = 'inputmode="decimal" maxlength="24"';
     const date = 'min="1900-01-01" max="2200-12-31" required';
     this.openModal(`
       <div class="modal-overlay active">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mtCreditTitle" style="max-width:540px;">
           <h2 id="mtCreditTitle">${card ? 'Edit Credit Card' : 'Add Credit Card'}</h2>
-          <p class="mt-card-note">One card, one payment. Use your latest statement. A credit card doesn’t need a loan term.</p>
-          <form id="mtCreditForm" class="mt-credit-form">
+          <p class="mt-card-note">One card, one payment. Use your latest statement. A credit card doesn’t need a loan term. You can leave the planned payment and promo split blank.</p>
+          <form id="mtCreditForm" class="mt-credit-form" novalidate>
             ${field('Card name','name','text',c.name,'required maxlength="90" placeholder="e.g. Store card"')}
             <div class="mt-credit-fields">
               ${field('Statement date','asOf','date',c.asOf,date)}
               ${field('Next payment due','dueDate','date',c.dueDate,date)}
-              ${field('Regular balance ($)','regularBalance','number',c.regularBalance,money+' required')}
-              ${field('Regular purchase APR (%)','apr','number',c.apr,'min="0" max="100" step="0.001" inputmode="decimal" required')}
-              ${field('Statement minimum ($)','minimumPayment','number',c.minimumPayment,money+' required')}
-              ${field('Planned monthly payment ($)','plannedPayment','number',c.plannedPayment,money+' placeholder="Use statement minimum"')}
+              ${field('Regular balance ($)','regularBalance','text',c.regularBalance,money+' required')}
+              ${field('Regular purchase APR (%)','apr','text',c.apr,'inputmode="decimal" maxlength="12" required')}
+              ${field('Statement minimum ($)','minimumPayment','text',c.minimumPayment,money+' required')}
+              ${field('Planned monthly payment ($)','plannedPayment','text',c.plannedPayment,money+' placeholder="Use statement minimum"')}
             </div>
             <label class="mt-credit-toggle"><input type="checkbox" name="hasPromo" ${c.promo?'checked':''}> Has a deferred-interest promotion</label>
             <fieldset id="mtCreditPromo" ${c.promo?'':'hidden disabled'}>
               <legend>Deferred-interest promotion</legend>
               <p class="mt-card-note">Enter this balance separately. Don’t include it in the regular balance above.</p>
               <div class="mt-credit-fields">
-                ${field('Promo payoff balance ($)','promoBalance','number',c.promo?.balance,money+' required')}
+                ${field('Promo payoff balance ($)','promoBalance','text',c.promo?.balance,money+' required')}
                 ${field('Promo expiration date','expires','date',c.promo?.expires,date)}
-                ${field('Deferred interest so far ($)','deferredInterest','number',c.promo?.deferredInterest,money+' placeholder="Optional"')}
-                ${field('Of each payment, to promo ($)','plannedShare','number',c.promo?.plannedShare,money+' placeholder="Optional"')}
+                ${field('Deferred interest so far ($)','deferredInterest','text',c.promo?.deferredInterest,money+' placeholder="Optional"')}
+                ${field('Of each payment, to promo ($)','plannedShare','text',c.promo?.plannedShare,money+' placeholder="Optional"')}
               </div>
               <p class="mt-card-note">Only fill in the payment split if you want to model that amount reaching the promo. This doesn’t change how the issuer applies payments.</p>
             </fieldset>
@@ -3644,7 +3644,7 @@ class MoneyTrackerApp {
               <strong>Payoff preview</strong>
               <div data-credit-preview-content></div>
             </div>
-            <p class="mt-credit-error" role="alert" hidden></p>
+            <p id="mtCreditError" class="mt-credit-error" role="alert" tabindex="-1" hidden></p>
             <div class="mt-card-actions">
               ${card?'<button type="button" class="btn btn-sm btn-danger" data-credit-delete>Delete card</button>':''}
               <button type="button" class="btn" data-action="closeModal">Cancel</button>
@@ -3656,13 +3656,29 @@ class MoneyTrackerApp {
     const form = document.getElementById('mtCreditForm');
     const promo = document.getElementById('mtCreditPromo');
     const value = k => form.elements.namedItem(k).value.trim();
-    const number = k => form.elements.namedItem(k).valueAsNumber;
+    const number = k => MoneyCards.parseAmount(value(k), k === 'apr');
     const optional = k => value(k) === '' ? null : number(k);
     const error = form.querySelector('[role="alert"]');
+    const clearError = () => {
+      error.hidden = true;
+      for (const input of form.querySelectorAll('[aria-invalid="true"]')) {
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-describedby');
+      }
+    };
     const fail = (message, key) => {
+      clearError();
       error.textContent = message;
       error.hidden = false;
-      if (key) form.elements.namedItem(key).focus();
+      if (key) {
+        const input = form.elements.namedItem(key);
+        input.setAttribute('aria-invalid','true');
+        input.setAttribute('aria-describedby',error.id);
+      }
+      // The message stays beside Save, instead of a native validation bubble
+      // appearing off-screen above a scrolled mobile dialog.
+      error.focus({preventScroll:true});
+      error.scrollIntoView({block:'nearest'});
     };
     const read = () => ({
       name:value('name'), asOf:value('asOf'), dueDate:value('dueDate'),
@@ -3677,7 +3693,9 @@ class MoneyTrackerApp {
       const data = read();
       const panel = form.querySelector('[data-credit-preview]');
       const ready = [data.regularBalance,data.apr,data.minimumPayment].every(Number.isFinite) &&
-        data.dueDate && data.asOf && (!data.promo || Number.isFinite(data.promo.balance) && data.promo.expires);
+        MoneyCards.validDate(data.dueDate) && MoneyCards.validDate(data.asOf) &&
+        !Number.isNaN(data.plannedPayment) && (!data.promo || Number.isFinite(data.promo.balance) &&
+          MoneyCards.validDate(data.promo.expires) && !Number.isNaN(data.promo.plannedShare));
       panel.hidden = !ready;
       if (ready) {
         const total = moneyUSD.format(MoneyCards.balance(data));
@@ -3686,7 +3704,7 @@ class MoneyTrackerApp {
           '<p class="mt-card-note">Total card balance: <strong>' + total + '</strong></p>' + result;
       }
     };
-    form.addEventListener('input', () => { error.hidden = true; preview(); });
+    form.addEventListener('input', () => { clearError(); preview(); });
     form.elements.hasPromo.addEventListener('change', () => {
       promo.hidden = promo.disabled = !form.elements.hasPromo.checked;
       preview();
@@ -3705,21 +3723,35 @@ class MoneyTrackerApp {
     preview();
     form.addEventListener('submit', event => {
       event.preventDefault();
-      if (!form.reportValidity()) return;
-      if (!value('name')) return fail('Enter a name for the card.', 'name');
+      if (!value('name')) return fail('Enter a card name.', 'name');
       const asOf = value('asOf'), dueDate = value('dueDate');
-      if (!MoneyCards.validDate(asOf) || asOf > today) return fail('Use the actual statement date, not a future date.', 'asOf');
-      if (!MoneyCards.validDate(dueDate) || dueDate <= asOf) return fail('The next due date must be after the statement date.', 'dueDate');
+      if (!MoneyCards.validDate(asOf) || asOf > today) return fail('Enter the statement date. It can’t be in the future.', 'asOf');
+      if (!MoneyCards.validDate(dueDate)) return fail('Enter the next payment due date.', 'dueDate');
+      if (dueDate <= asOf) return fail('The next due date must be after the statement date.', 'dueDate');
+      if (!Number.isFinite(number('regularBalance'))) return fail('Enter the regular balance. Use 0 if there’s no regular balance.', 'regularBalance');
+      if (!Number.isFinite(number('apr'))) return fail('Enter the regular purchase APR from 0 to 100%.', 'apr');
       const minimumPayment = number('minimumPayment'), plannedPayment = optional('plannedPayment');
+      if (!Number.isFinite(minimumPayment)) return fail('Enter the statement minimum payment.', 'minimumPayment');
+      if (Number.isNaN(plannedPayment)) return fail('Enter a valid planned monthly payment or leave it blank.', 'plannedPayment');
       if (plannedPayment !== null && plannedPayment < minimumPayment) return fail('Enter a planned payment at least as large as the statement minimum.', 'plannedPayment');
       let promoTerms = null;
       if (form.elements.hasPromo.checked) {
         const expires = value('expires'), plannedShare = optional('plannedShare');
+        if (!Number.isFinite(number('promoBalance'))) return fail('Enter the promo payoff balance.', 'promoBalance');
+        if (Number.isNaN(optional('deferredInterest'))) return fail('Enter the deferred interest amount or leave it blank.', 'deferredInterest');
+        if (Number.isNaN(plannedShare)) return fail('Enter an amount going to the promo or leave it blank.', 'plannedShare');
         if (!MoneyCards.validDate(expires)) return fail('Enter the promo expiration date.', 'expires');
         if (plannedShare !== null && plannedShare > (plannedPayment ?? minimumPayment)) return fail('Only part or all of the card payment can go to the promo.', 'plannedShare');
         promoTerms = {balance:number('promoBalance'), expires, deferredInterest:optional('deferredInterest'), plannedShare};
       }
-      const data = {...read(), id:card?.id || 'card_' + crypto.randomUUID(), promo:promoTerms};
+      // Older phone browsers may not provide randomUUID. The ID is local only.
+      let id = card?.id;
+      if (!id) {
+        let candidate = 'card_' + (globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36));
+        while (cards.some(existing => existing.id === candidate)) candidate += '_';
+        id = candidate;
+      }
+      const data = {...read(), id, promo:promoTerms};
       const next = card ? cards.map(x => x.id === card.id ? data : x) : [...cards, data];
       finish(next, card?'Credit card updated':'Credit card added');
     });

@@ -1273,3 +1273,5 @@ select option {
 .mt-credit-toggle input {width:auto;min-height:0}
 .mt-credit-error {margin:0;color:var(--accent-negative)}
 @media(max-width:460px){.mt-credit-fields{grid-template-columns:1fr}.mt-credit-heading{align-items:start}}
+.mt-credit-error:not([hidden]) {border:1px solid currentColor;border-radius:var(--radius-sm);padding:.55rem .7rem}
+.mt-credit-form input[aria-invalid="true"] {border-color:var(--accent-negative)}

@@ -66,7 +66,19 @@
     }
     return {...result, reason:'range'};
   }
-  const api = {balance, cents, estimate, monthFrom, validDate};
+
+  // Android keyboards and pasted statements can include currency symbols,
+  // grouping commas and percent signs, which number inputs silently reject.
+  function parseAmount(raw, percent = false) {
+    if (typeof raw !== 'string') return NaN;
+    const stripped = percent ? raw.trim().replace(/%$/, '').trim() : raw.trim().replace(/^\$\s*/, '');
+    const digits = percent ? '(?:\\d+(?:\\.\\d{1,3})?|\\.\\d{1,3})'
+      : '(?:(?:\\d+|\\d{1,3}(?:,\\d{3})+)(?:\\.\\d{1,2})?|\\.\\d{1,2})';
+    if (!new RegExp('^' + digits + '$').test(stripped)) return NaN;
+    const n = Number(stripped.replace(/,/g, ''));
+    return n <= (percent ? 100 : 999999999) ? n : NaN;
+  }
+  const api = {balance, cents, estimate, monthFrom, validDate, parseAmount};
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.MoneyCards = api;
 })(typeof globalThis === 'object' ? globalThis : this);
