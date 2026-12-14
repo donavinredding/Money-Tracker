@@ -1373,9 +1373,10 @@ class MoneyTrackerApp {
           this.renderCheckingTable();
         }, 300);
       }
-      if (e.target.matches('#loanPI') || e.target.matches('#loanEscrow')) {
+      if (e.target.matches('#loanPI, #loanEscrow, #loanPaymentFee, #loanCurrentPayment')) {
         this.updateLoanEditorTotal();
       }
+      if (e.target.matches('#recAmount, #recInterval')) this.updateRecurringLoanBreakdown();
     });
 
     window.addEventListener('pagehide', () => { if (this.saveTimeout) this._flushState(); });
@@ -2080,6 +2081,17 @@ class MoneyTrackerApp {
     const t = parseFloat(loan.term || loan.termYears) || 30;
     const u = loan.termUnit || 'years';
     return u === 'years' ? t * 12 : t;
+  }
+
+  getLoanPaymentFee(loan) {
+    const fee = Number(loan?.paymentFee);
+    return Number.isFinite(fee) && fee > 0 ? fee : 0;
+  }
+
+  readLoanPaymentFee() {
+    const field = document.getElementById('loanPaymentFee');
+    if (!field || !field.reportValidity()) return null;
+    return field.value === '' ? 0 : Number(field.value);
   }
 
   getLoanPI(loan) {
@@ -3464,6 +3476,8 @@ class MoneyTrackerApp {
           const totalMonths = this.getLoanMonths(l);
           const autoPI = this.calculatePI(bal, rate, totalMonths);
           const piDisplay = pi > 0 ? pi : autoPI;
+          const fee = this.getLoanPaymentFee(l);
+          const cashOut = (totalPmt || piDisplay + escrow) + fee;
 
           const filterDisplay = Array.isArray(l.paymentFilter) ? l.paymentFilter.join(', ') : (l.paymentFilter || '—');
 
@@ -3486,16 +3500,19 @@ class MoneyTrackerApp {
               <div style="background:var(--bg-base); border:1px solid var(--border-subtle); border-radius:var(--radius-sm); padding:0.6rem 0.75rem; font-size:0.8rem;">
                 <div style="display:flex; justify-content:space-between; margin-bottom:0.35rem;">
                   <span style="color:var(--text-muted); font-size:0.75rem; letter-spacing:0.04em; text-transform:uppercase;">Monthly Payment</span>
-                  <span class="mono" style="font-weight:700; font-size:0.9rem;">$${totalPmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span class="mono" style="font-weight:700; font-size:0.9rem;">${moneyUSD.format(cashOut)}</span>
                 </div>
                 <div style="display:flex; justify-content:space-between; padding-left:0.75rem; font-size:0.75rem; margin-bottom:0.2rem;">
                   <span style="color:var(--text-dim);">├─ Principal &amp; Interest</span>
                   <span class="mono" style="color:var(--accent-primary); font-weight:600;">$${piDisplay.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
                 <div style="display:flex; justify-content:space-between; padding-left:0.75rem; font-size:0.75rem;">
-                  <span style="color:var(--text-dim);">└─ Escrow (taxes + insurance)</span>
+                  <span style="color:var(--text-dim);">${fee > 0 ? '├─' : '└─'} Escrow (taxes + insurance)</span>
                   <span class="mono" style="color:var(--text-muted);">$${escrow.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
+                ${fee > 0 ? `<div style="display:flex; justify-content:space-between; padding-left:0.75rem; font-size:0.75rem;">
+                  <span style="color:var(--text-muted);">└─ Payment fee</span><span class="mono">${moneyUSD.format(fee)}</span>
+                </div>` : ''}
               </div>
             </div>`;
         }).join('');
@@ -3547,7 +3564,14 @@ class MoneyTrackerApp {
     const pi = parseFloat(document.getElementById('loanPI')?.value) || 0;
     const esc = parseFloat(document.getElementById('loanEscrow')?.value) || 0;
     const el = document.getElementById('loanTotalDisplay');
-    if (el) el.innerText = '$' + (pi + esc).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fee = this.getLoanPaymentFee({paymentFee: document.getElementById('loanPaymentFee')?.value});
+    const current = Number(document.getElementById('loanCurrentPayment')?.value) || 0;
+    if (el) el.innerText = moneyUSD.format(pi + esc + fee);
+    const actual = document.getElementById('loanCurrentDebit');
+    if (actual) {
+      actual.hidden = fee === 0;
+      actual.textContent = 'Including the fee, you pay ' + moneyUSD.format((current > 0 ? current : pi + esc) + fee) + ' per month.';
+    }
   }
 
   renderDebtSimulation() {
@@ -3823,6 +3847,7 @@ class MoneyTrackerApp {
       termUnit: 'years',
       minPayment: 0,
       escrow: 0,
+      paymentFee: 0,
       currentPayment: 0,
       paymentFilter: ''
     };
@@ -3848,7 +3873,8 @@ class MoneyTrackerApp {
       const months = termUnit === 'years' ? term * 12 : term;
       pi = this.calculatePI(bal, rate, months);
     }
-    const totalDisplay = pi + escrow;
+    const fee = this.getLoanPaymentFee(l);
+    const totalDisplay = pi + escrow + fee;
 
     let uniqueDescs = [...new Set(this.state.transactions
       .filter(t => t.status !== 'estimated' && t.category === 'Bills and Utilities' && t.amount < 0)
@@ -3928,8 +3954,13 @@ class MoneyTrackerApp {
                   <input type="number" step="0.01" id="loanEscrow" value="${escrow.toFixed(2)}">
                 </div>
               </div>
+              <div style="margin-top:0.7rem;">
+                <label class="stat-label" for="loanPaymentFee">Fee included in each payment ($)</label>
+                <input type="number" min="0" max="999999999" step="0.01" inputmode="decimal" id="loanPaymentFee" value="${fee.toFixed(2)}" aria-describedby="loanFeeHelp">
+                <p id="loanFeeHelp" style="font-size:0.75rem; color:var(--text-muted); margin-top:0.35rem;">Enter a fee only if it’s included in the same bank debit. It doesn’t count toward the loan.</p>
+              </div>
               <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.75rem; padding-top:0.6rem; border-top:1px solid var(--border-subtle);">
-                <span style="font-size:0.8rem; color:var(--text-muted);">Total Required Payment</span>
+                <span style="font-size:0.8rem; color:var(--text-muted);">Required payment + fee</span>
                 <span id="loanTotalDisplay" class="mono" style="font-size:1rem; font-weight:700; color:var(--accent-primary);">
                   $${totalDisplay.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
@@ -3937,11 +3968,12 @@ class MoneyTrackerApp {
             </div>
 
             <div style="margin-top:0.25rem;">
-              <label class="stat-label">Currently Paying ($)</label>
+              <label class="stat-label" for="loanCurrentPayment">Currently paying before fee ($)</label>
               <input type="number" step="0.01" id="loanCurrentPayment" value="${currentPayment.toFixed(2)}">
               <div style="font-size:0.65rem; color:var(--text-dim); margin-top:4px;">
-                What you actually pay each month. Used to calculate your extra payment automatically.
+                Enter the amount before the fee, including any escrow or extra payment. Leave at $0 to use the required payment.
               </div>
+              <p id="loanCurrentDebit" ${fee ? '' : 'hidden'} style="font-size:0.75rem; color:var(--text-muted); margin-top:0.35rem;">Including the fee, you pay ${moneyUSD.format((currentPayment || pi + escrow) + fee)} per month.</p>
             </div>
 
             <div>
@@ -3976,6 +4008,8 @@ class MoneyTrackerApp {
     const pi = parseFloat(document.getElementById('loanPI').value) || 0;
     const esc = parseFloat(document.getElementById('loanEscrow').value) || 0;
     const currentPmt = parseFloat(document.getElementById('loanCurrentPayment').value) || 0;
+    const paymentFee = this.readLoanPaymentFee();
+    if (paymentFee === null) return;
 
     const checkedBoxes = Array.from(document.querySelectorAll('.loan-bill-checkbox:checked')).map(cb => cb.value);
 
@@ -3984,7 +4018,7 @@ class MoneyTrackerApp {
     this.state.loans.push({
       id: `loan_${Date.now()}`,
       name, balance: bal, initialBalance: bal, balanceAsOf: balDate,
-      rate, minPayment, escrow: esc, term, termUnit, currentPayment: currentPmt, paymentFilter: checkedBoxes
+      rate, minPayment, escrow: esc, paymentFee, term, termUnit, currentPayment: currentPmt, paymentFilter: checkedBoxes
     });
     this.recalculateLoanBalances();
     this.saveState();
@@ -3997,6 +4031,9 @@ class MoneyTrackerApp {
     const id = document.getElementById('editLoanId').value;
     const l = this.state.loans.find(x => x.id === id);
     if (!l) return;
+    const paymentFee = this.readLoanPaymentFee();
+    if (paymentFee === null) return;
+    l.paymentFee = paymentFee;
     l.name = document.getElementById('loanName').value.trim();
     l.initialBalance = parseFloat(document.getElementById('loanBalance').value) || 0;
     l.balanceAsOf = document.getElementById('loanBalanceDate').value;
@@ -4054,8 +4091,9 @@ class MoneyTrackerApp {
         payments.sort((a, b) => new Date(a.date) - new Date(b.date));
         const mr = ((parseFloat(loan.rate) || 0) / 100) / 12;
         const escrow = Math.max(0, parseFloat(loan.escrow) || 0);
+        const fee = this.getLoanPaymentFee(loan);
         payments.forEach(p => {
-          const amt = Math.max(0, Math.abs(parseFloat(p.amount) || 0) - escrow);
+          const amt = Math.max(0, Math.abs(parseFloat(p.amount) || 0) - escrow - fee);
           const interest = bal * mr;
           let principal = amt - interest;
           if (principal < 0) principal = 0;
@@ -6470,6 +6508,10 @@ class MoneyTrackerApp {
     ).join('');
 
     const hasReminder = v.reminderDays > 0;
+    const links = Array.isArray(this.state.planningLoanLinks) ? this.state.planningLoanLinks : [];
+    const linked = links.find(link => link.groupId === v.groupId);
+    const candidateLoans = this.state.loans.filter(loan => !(Number(loan.escrow) > 0)
+      && !links.some(link => link.loanId === String(loan.id) && link.groupId !== v.groupId));
 
     this.openModal(`
     <div class="modal-overlay active">
@@ -6481,7 +6523,7 @@ class MoneyTrackerApp {
         <input type="hidden" id="recGroupId" value="${v.groupId || ''}">
         <div style="display:flex; flex-direction:column; gap:0.75rem;">
           <div><label class="stat-label">Description</label><input type="text" id="recDesc" value="${this.escapeHtml(v.description)}"></div>
-          <div><label class="stat-label">Account</label><select id="recAccount">
+          <div><label class="stat-label">Account</label><select id="recAccount" data-ui-change="h13">
             <option value="CHECKING" ${v.account === 'CHECKING' ? 'selected' : ''}>Checking</option>
             <option value="SAVINGS" ${v.account === 'SAVINGS' ? 'selected' : ''}>Savings</option>
           </select></div>
@@ -6506,7 +6548,7 @@ class MoneyTrackerApp {
           <div><label class="stat-label">Start Date</label><input type="date" id="recStart" value="${v.startDate}"></div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.5rem;">
             <div><label class="stat-label">Interval</label><input type="number" id="recInterval" value="${v.interval}" min="1"></div>
-            <div><label class="stat-label">Frequency</label><select id="recFreq">
+            <div><label class="stat-label">Frequency</label><select id="recFreq" data-ui-change="h13">
               <option value="days" ${v.freq === 'days' ? 'selected' : ''}>Days</option>
               <option value="weeks" ${v.freq === 'weeks' ? 'selected' : ''}>Weeks</option>
               <option value="months" ${v.freq === 'months' ? 'selected' : ''}>Months</option>
@@ -6514,6 +6556,17 @@ class MoneyTrackerApp {
             </select></div>
           </div>
 
+          ${candidateLoans.length ? `
+            <details id="recLoanBreakdown" ${linked ? 'open' : ''} style="padding:.65rem; border:1px solid var(--border-subtle); border-radius:var(--radius-sm);">
+              <summary>Loan payment breakdown</summary>
+              <label class="stat-label" for="recLinkedLoan">Link a saved loan (optional)</label>
+              <select id="recLinkedLoan" data-ui-change="h13">
+                <option value="">No linked loan</option>
+                ${candidateLoans.map(loan => `<option value="${this.escapeHtml(loan.id)}" ${linked?.loanId === String(loan.id) ? 'selected' : ''}>${this.escapeHtml(loan.name)}</option>`).join('')}
+              </select>
+              <p style="color:var(--text-muted); font-size:.75rem; margin-top:.4rem;">Enter the full bank debit above, including the fee saved on the loan.</p>
+              <p id="recLoanAmounts" role="status" style="color:var(--text-main); font-size:.8rem; margin-top:.25rem;"></p>
+            </details>` : ''}
           <!-- NEW REMINDER TOGGLE -->
           <div style="background:var(--bg-base); padding:0.75rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-top:0.5rem;">
             <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -6547,6 +6600,25 @@ class MoneyTrackerApp {
         </div>
       </div>
     </div>`);
+    this.updateRecurringLoanBreakdown();
+  }
+
+  updateRecurringLoanBreakdown() {
+    const panel = document.getElementById('recLoanBreakdown');
+    if (!panel) return;
+    const cat = document.getElementById('recCategory').value;
+    const eligible = document.getElementById('recAccount').value === 'CHECKING' && !['Income', 'Transfers'].includes(cat)
+      && document.getElementById('recFreq').value === 'months' && Number(document.getElementById('recInterval').value) === 1;
+    panel.hidden = !eligible;
+    const select = document.getElementById('recLinkedLoan');
+    const loan = this.state.loans.find(l => String(l.id) === select.value);
+    const next = document.getElementById('recLoanAmounts');
+    const amount = document.getElementById('recAmount').valueAsNumber;
+    if (!loan || !Number.isFinite(amount)) { next.textContent = ''; return; }
+    const fee = this.getLoanPaymentFee(loan);
+    const total = Math.abs(amount);
+    next.textContent = moneyUSD.format(total) + ' from Checking · ' + moneyUSD.format(fee)
+      + ' fee · ' + moneyUSD.format(Math.max(0, total - fee)) + ' toward principal and interest';
   }
 
   toggleReminderInput() {
@@ -6569,6 +6641,7 @@ class MoneyTrackerApp {
     document.getElementById('recTransferDirectionField').hidden = category !== 'Transfers';
     document.getElementById('recAmountDirection').textContent = this.recurringDirectionLabel(
       category, document.getElementById('recTransferDirection').value === 'in');
+    this.updateRecurringLoanBreakdown();
   }
 
   guessRecurringAmount() {
@@ -6595,6 +6668,7 @@ class MoneyTrackerApp {
     const amtEl = document.getElementById('recAmount');
     if (amtEl) amtEl.value = avg.toFixed(2);
 
+    this.updateRecurringLoanBreakdown();
     this.showToast(`Filled from ${pastTxs.length} matching ${pastTxs.length === 1 ? 'transaction' : 'transactions'}. Save to apply.`);
   }
 
@@ -6692,6 +6766,27 @@ class MoneyTrackerApp {
 
     const isEdit = !!groupId;
     const finalGroupId = groupId || `rec_${Date.now()}`;
+    this.updateRecurringLoanBreakdown();
+    const linkField = document.getElementById('recLinkedLoan');
+    const linkEligible = acc === 'CHECKING' && !['Income', 'Transfers'].includes(cat) && freq === 'months' && interval === 1;
+    const loanId = linkEligible ? linkField?.value : '';
+    const links = Array.isArray(this.state.planningLoanLinks) ? this.state.planningLoanLinks : [];
+    if (loanId) {
+      const loan = this.state.loans.find(l => String(l.id) === loanId);
+      if (!loan || Number(loan.escrow) > 0 || links.some(l => l.loanId === loanId && l.groupId !== finalGroupId)) {
+        this.showToast('Choose an available loan without escrow.');
+        return;
+      }
+      if (Math.round(Math.abs(amt) * 100) <= Math.round(this.getLoanPaymentFee(loan) * 100)) {
+        this.showToast('Enter the full payment, including the fee. It must be more than the fee.');
+        return;
+      }
+    }
+    if (linkField || !linkEligible) {
+      const others = links.filter(l => l.groupId !== finalGroupId);
+      if (loanId) others.push({loanId, groupId: finalGroupId});
+      this.state.planningLoanLinks = others;
+    }
 
     const ruleConfig = endType === 'forever'
       ? { interval, freq, endType: 'forever', maxMonths: 32, reminderDays }
@@ -7012,7 +7107,8 @@ h8(event) { app.updateScenarioPreview(); },
 h9(event) { app.onScenarioLoanChange(); },
 h10(event) { app.toggleReminderInput(); },
 h11(event) { app.onRecurringEndTypeChange(); },
-h12(event) { app.syncRecurringAmountDirection(); }
+h12(event) { app.syncRecurringAmountDirection(); },
+h13(event) { app.updateRecurringLoanBreakdown(); }
 },
 mouseenter: {
 h0(event) { app.showLegendTooltip(event, this.dataset.uiValue); }

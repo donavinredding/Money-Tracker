@@ -17,6 +17,7 @@
       const add=extras.filter(e=>e.loanId===link.loanId&&e.cents<0&&e.date>=startDate).sort(order);
       const balance=loan.balance==null||String(loan.balance).trim()===''?NaN:Math.round(Number(loan.balance)*100);
       const apr=loan.rate==null||String(loan.rate).trim()===''?NaN:Number(loan.rate);
+      const fee=Math.round((Math.max(0,Number(loan.paymentFee))||0)*100);
       const merchant=new Set(base.map(e=>clean(e.description||e.label)).filter(Boolean));
       const pending=events.some(e=>e.source==='pending'&&e.cents<0&&(e.groupId===link.groupId||merchant.has(clean(e.description||e.label))));
       const duplicateMonth=base.some((e,i)=>i>0&&month(e.date)===month(base[i-1].date));
@@ -25,6 +26,7 @@
         if(Number(loan.escrow)>0)return 'This loan includes escrow; its scheduled payments are unchanged.';
         if(pending)return 'A matching payment is pending. Update the loan balance once it posts to keep the estimate from counting it twice.';
         if(!base.length&&balance>0)return 'No upcoming payments match the linked bill.';
+        if(!safe(fee)||fee>0&&base.some(e=>-e.cents<=fee))return 'The scheduled debit must include the fee and be larger than it.';
         if(duplicateMonth)return 'More than one regular payment falls in a month; the fixed monthly estimate is not applied.';
         return '';
       })();
@@ -32,12 +34,12 @@
       let left=balance, payoffDate=null, paid=0, prior=month(startDate), ix=0, failed=false;
       const work=new Map();
       let last=null;
-      function payment(item){
-        const used=Math.min(left,-item.cents);
+      function payment(item, processingFee=0){
+        const used=Math.min(left,-item.cents-processingFee);
         if(!safe(used)||!safe(paid+used)){failed=true;return;}
         left-=used;paid+=used;
         if(!used){work.set(item,null);return;}
-        const next={...item,cents:-used,kind:'debt'};
+        const next={...item,cents:-(used+processingFee),kind:'debt'};
         work.set(item,next);
         if(!left){payoffDate=item.date;last={item,next};}
       }
@@ -51,7 +53,7 @@
         // Calendar cash comes out on its own date. Interest is estimated once
         // per payment cycle; near payoff, do not send more than the remaining balance.
         while(!failed&&left>0&&ix<add.length&&add[ix].date<due.date)payment(add[ix++]);
-        if(left>0&&!failed)payment(due);else work.set(due,null);
+        if(left>0&&!failed)payment(due,fee);else work.set(due,null);
         while(!failed&&left>0&&ix<add.length&&add[ix].date===due.date)payment(add[ix++]);
       }
       if(failed){notes.push(name+': payment amounts exceed the forecast limits. Original payments kept.');results.push({loanId:link.loanId,name,error:'Payment amounts exceed the forecast limits.'});continue;}

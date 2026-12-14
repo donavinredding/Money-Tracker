@@ -790,7 +790,7 @@ const ForecasterUI = (() => {
         recurring.set(String(t.groupId),String(t.nickname||t.description||'Checking payment'));
       }
       const links=loanLinks();
-      add(setup,'p','mp-muted','Link a monthly Checking bill to a saved debt. The graph uses that bill’s dates and amounts and stops it when the estimated balance reaches zero. Your real bill stays on the calendar.');
+      add(setup,'p','mp-muted','Link a monthly Checking bill to a saved debt. Use the full bank debit, including any fee. The fee comes out of Checking but doesn’t pay down the loan. Your scheduled bill stays on the calendar.');
       if(!known.length)add(setup,'p','mp-muted','First add a car loan or credit card under Debt Payoff, with its current balance and APR.');
       if(!recurring.size)add(setup,'p','mp-muted','First schedule a monthly payment in Checking on the Calendar.');
       if(known.length&&recurring.size){
@@ -855,7 +855,7 @@ const ForecasterUI = (() => {
           b.setAttribute('aria-label','Try an extra payment for '+result.name);
         }
       }
-      add(panel,'p','mp-muted','Estimated from the saved balance and APR, with fixed monthly interest. New card charges, changing rates, fees, and lender payoff adjustments are not included.');
+      add(panel,'p','mp-muted','Estimated from the saved balance and APR, with fixed monthly interest. Includes saved fees on linked monthly debits. New card charges, changing rates, fees on separate extra payments, and lender payoff adjustments are not included.');
     }
 
     function paint(){
@@ -1019,7 +1019,7 @@ const ForecasterUI = (() => {
       const info=details(root,'What is included and what is an estimate?');
       add(info,'p','mp-muted','Starts with the posted Checking ledger. Pending and future entries are modeled separately. Transfers affect Checking but are not earnings. Untimed charges are assumed to happen before expected deposits unless you mark a plan as after income. Unscheduled spending is not guessed.');
       add(info,'p','mp-muted','The second line includes all checked, dated scenarios together. Undated monthly estimates don’t change your Checking forecast. Paycheck delays are applied before payday-linked spending. Long ranges extend saved recurring rules where available; unscheduled spending is not included. The balance graph shows daily closing amounts; the dots mark lows that can happen earlier in a day.');
-      add(info,'p','mp-muted','Debt estimates assume a fixed rate, fixed required principal-and-interest payment, no fees, no new card charges, and extra payments applied to principal after interest due. Dated extras count on the next modeled due date. Daily card accrual, promo rates and changing minimums can differ. Use lender figures for an actual payoff.');
+      add(info,'p','mp-muted','Debt estimates assume a fixed rate, fixed required principal-and-interest payment, no new card charges, and extra payments applied to principal after interest due. Dated extras count on the next modeled due date. Daily card accrual, promo rates and changing minimums can differ. Use lender figures for an actual payoff.');
       const link=el('a','mp-help-link','How extra principal payments are applied (CFPB)');link.href='https://files.consumerfinance.gov/f/documents/cfpb_checklist_monthly_mortgage_payment.pdf';link.target='_blank';link.rel='noopener noreferrer';info.append(link);
     }
     root.refreshScenarioView=paint;
