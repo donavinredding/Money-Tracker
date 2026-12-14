@@ -25,7 +25,6 @@ const url = new URL(process.env.MONEY_TRACKER_URL || 'http://127.0.0.1:8765/');
       const modal = page.locator('#modalContainer .modal-overlay.active');
       const drawer = page.locator('#dayDrawer.active');
       const manage = page.locator('.money-manage-disclosure');
-      const tools = page.locator('.money-tools-disclosure');
       const menuAction = async name => {
         if (!await manage.evaluate(el=>el.open)) await manage.locator('summary').click();
         await manage.getByRole('button',{name}).click();
@@ -67,18 +66,11 @@ const url = new URL(process.env.MONEY_TRACKER_URL || 'http://127.0.0.1:8765/');
       await depth(0);
       await drawer.waitFor({state:'hidden'});
 
-      if(width<769){
-        await manage.locator('summary').click();
-        await depth(1);
-        await back();
-        await depth(0);
-        assert.equal(await manage.evaluate(el=>el.open),false);
-        await tools.locator('summary').click();
-        await depth(1);
-        await back();
-        await depth(0);
-        assert.equal(await tools.evaluate(el=>el.open),false);
-      }
+      await manage.locator('summary').click();
+      await depth(1);
+      await back();
+      await depth(0);
+      assert.equal(await manage.evaluate(el=>el.open),false);
 
       for (const name of [/Settings/, /Transfer/, /Import CSV/]) {
         await menuAction(name);
@@ -90,16 +82,8 @@ const url = new URL(process.env.MONEY_TRACKER_URL || 'http://127.0.0.1:8765/');
       }
 
       await menuAction('Cloud Backup');
-      const cloud = page.getByRole('dialog',{name:'Private cloud backup'});
-      await cloud.waitFor();
-      await depth(1);
-      await back();
-      await cloud.waitFor({state:'hidden'});
       await depth(0);
-      await menuAction('Cloud Backup');
-      await depth(1);
-      await cloud.getByRole('button',{name:'Close'}).click();
-      await depth(0);
+      await page.getByText(/Cloud Backup stays on the live site/).waitFor();
 
       await day.click();
       await depth(1);

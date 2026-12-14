@@ -24,9 +24,11 @@ assert.match(bad.results[0].error,/larger/);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const modal=page.locator('#modalContainer .modal');
   const navigate=async name=>{
-   const tab=page.locator('#tabStrip [data-tab="'+name+'"]');
-   if(!await tab.isVisible())await page.locator('.money-tools-disclosure summary').click();
-   await tab.click();
+   if(name==='debts'){
+     await page.locator('#tabStrip [data-tab=checking]').click();
+     return page.locator('#accountStrip [data-tab=debts]').click();
+   }
+   await page.locator('#tabStrip [data-tab="'+name+'"]').click();
   };
   await page.evaluate(()=>{
    app.state.loans=[{id:'bike-loan',name:'Example bike',rate:16,term:72,termUnit:'months',minPayment:170,escrow:0,currentPayment:170,
@@ -43,7 +45,7 @@ assert.match(bad.results[0].error,/larger/);
   assert.equal(await modal.locator('#loanTotalDisplay').innerText(),'$172.25');
   assert.match(await modal.locator('#loanCurrentDebit').innerText(),/\$172\.25/);
   await modal.getByRole('button',{name:'Save',exact:true}).click();
-  assert.equal(Number(await page.locator('#simExtraPayment').inputValue()),0);
+  assert.equal(await page.locator('#simExtraPayment').count(),0);
   assert.equal(await page.evaluate(()=>app.getLoanPI(app.state.loans[0])),170);
   await navigate('calendar');
   await page.getByRole('button',{name:'Manage recurring'}).click();
@@ -65,7 +67,7 @@ assert.match(bad.results[0].error,/larger/);
   await page.getByRole('heading',{name:'Statement imported'}).waitFor();
   assert.deepEqual(await page.evaluate(()=>[app.state.loans[0].balance,app.state.transactions.find(t=>t.bankImportId==='example-123').amount]),[3376.67,-172.25]);
   assert.deepEqual(errors,[]);
-  console.log(width+'px: separate fee, fixed amount credited, zero false extra, linked gross recurring debit, and matching CSV');
+  console.log(width+'px: separate fee, fixed amount credited, payoff UI consolidated, linked gross recurring debit, and matching CSV');
   await page.close();
  }}finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

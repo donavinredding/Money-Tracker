@@ -1275,3 +1275,45 @@ select option {
 @media(max-width:460px){.mt-credit-fields{grid-template-columns:1fr}.mt-credit-heading{align-items:start}}
 .mt-credit-error:not([hidden]) {border:1px solid currentColor;border-radius:var(--radius-sm);padding:.55rem .7rem}
 .mt-credit-form input[aria-invalid="true"] {border-color:var(--accent-negative)}
+
+/* Remake shell: four everyday destinations, one navigation pattern. */
+.remake-preview-label {
+  font-size:.68rem; letter-spacing:.04em; color:var(--text-muted);
+  border:1px solid var(--border-subtle); border-radius:99px; padding:.16rem .4rem;
+}
+#tabStrip {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:0; padding:0 max(.65rem,calc((100vw - 800px)/2));
+}
+#tabStrip > button {
+  font-size:clamp(.87rem,2.9vw,1rem); padding:.45rem .2rem;
+  min-height:46px; text-align:center;
+}
+#accountStrip:not([hidden]) {
+  display:grid; width:min(calc(100% - 1.4rem), 650px); margin:.85rem auto 0;
+  grid-template-columns:repeat(4,minmax(0,1fr)); gap:.3rem;
+}
+#accountStrip .btn { min-height:44px; padding:.35rem .14rem; font-size:clamp(.75rem,2.7vw,.92rem); }
+#accountStrip [aria-current=page] { border-color:var(--accent-primary); color:var(--accent-primary); }
+.money-manage-disclosure { position:relative; }
+.money-manage-disclosure > summary {
+  display:flex; justify-content:center; align-items:center; min-height:42px;
+}
+.money-manage-disclosure .money-header-actions {
+  position:absolute; display:grid; gap:.25rem; top:calc(100% + .3rem); right:0; z-index:110;
+  width:min(240px,calc(100vw - 2rem)); padding:.4rem; max-height:65dvh; overflow:auto;
+  background:var(--bg-surface); border:1px solid var(--border-glow);
+  border-radius:var(--radius-md); box-shadow:var(--shadow-card);
+}
+.money-manage-disclosure:not([open]) .money-header-actions { display:none; }
+.money-manage-disclosure .money-header-actions .btn { text-align:left; min-height:44px; }
+.remake-calculators { display:grid; gap:.25rem; border-top:1px solid var(--border-subtle); padding-top:.45rem; margin-top:.25rem; }
+.remake-calculators > span { color:var(--text-muted); padding:.15rem .5rem; font-size:.8rem; }
+.remake-heading { font-size:clamp(1.6rem,5vw,2.35rem); line-height:1.15; margin:0 0 .65rem; letter-spacing:-.025em; }
+.remake-today { max-width:960px; margin-inline:auto; }
+.remake-report { margin:1rem 0; }
+.remake-report > summary { cursor:pointer; font-weight:650; min-height:38px; align-content:center; }
+.remake-report .money-monthly { margin:.5rem 0; }
+.remake-debt-card { align-self:start; }
+.remake-debt-card p { color:var(--text-muted); margin:.5rem 0 .75rem; }
+.mp-snowball > summary { scroll-margin-top:125px; }

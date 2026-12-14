@@ -939,7 +939,7 @@ const ForecasterUI = (() => {
       const active=chosen.find(p=>p.id===highlight)||chosen[0]||null;
       if(active)highlight=active.id;
       const head=add(root,'header','mp-head');
-      add(head,'h2','','Forecaster');
+      add(head,'h1','remake-heading','Plan');
       add(head,'p','mp-muted',sample?'Sample mode. Your real data stays untouched.':'Compare your current forecast with what-if plans. No money moves.');
       const sampleButton=btn(head,sample?'Use my profile':'Try sample',()=>{
         sample=!sample;
@@ -1038,14 +1038,13 @@ const ForecasterUI = (() => {
         const reasons=details(root,'Scenario notes ('+notes.length+')');
         for(const note of notes)add(reasons,'p','mp-muted',note);
       }
-      if(!sample&&monthly){root.append(monthly);app.renderForecaster();}
       if(plans.length){
         const saved=details(root,sample?'Sample plans & payoff details':'Plans & payoff details');
         saved.open=savedOpen;saved.addEventListener('toggle',()=>{savedOpen=saved.open;});
         const cards=add(saved,'div','mp-cards');
         for(const p of plans)cards.append(singleCard(p,calculate(cfg,p),cfg));
       }
-      const settings=details(root,'Forecast settings & starting balances');settings.classList.add('mp-workflow-details');
+      const settings=details(root,'Plan settings & assumptions');settings.classList.add('mp-workflow-details');
       settings.open=settingsOpen;settings.addEventListener('toggle',()=>{settingsOpen=settings.open;});
       const stats=add(settings,'div','mp-overview');
       const upcoming=cfg.all.find(t=>isPayday(t));
@@ -1072,7 +1071,8 @@ const ForecasterUI = (() => {
       buffer.addEventListener('change',()=>{const value=cash(buffer.value);if(value===null){app.showToast('Enter a valid nonnegative buffer.');return;}st.planningBufferCents=value;app.saveState();settingsOpen=true;paint();focus('[name=buffer]');});
       const inc=el('input');inc.type='checkbox';inc.checked=includePay;inc.id='mp-estimated-income';const incl=add(flags,'label','mp-check');incl.append(inc,document.createTextNode(' Include estimated pay'));
       inc.addEventListener('change',()=>{includePay=inc.checked;settingsOpen=true;paint();focus('#mp-estimated-income');});
-      const info=details(root,'What is included and what is an estimate?');
+      if(!sample&&monthly){settings.append(monthly);app.renderForecaster();}
+      const info=details(settings,'How the estimate works');
       add(info,'p','mp-muted','Starts with the posted Checking ledger. Pending and future entries are modeled separately. Transfers affect Checking but are not earnings. Untimed charges are assumed to happen before expected deposits unless you mark a plan as after income. Unscheduled spending is not guessed.');
       add(info,'p','mp-muted','The second line includes all checked, dated scenarios together. Undated monthly estimates don’t change your Checking forecast. Paycheck delays are applied before payday-linked spending. Long ranges extend saved recurring rules where available; unscheduled spending is not included. The balance graph shows daily closing amounts; the dots mark lows that can happen earlier in a day.');
       add(info,'p','mp-muted','Debt estimates assume a fixed rate, fixed required principal-and-interest payment, no new card charges, and extra payments applied to principal after interest due. Dated extras count on the next modeled due date. Daily card accrual, promo rates and changing minimums can differ. Use lender figures for an actual payoff.');

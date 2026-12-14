@@ -41,7 +41,10 @@ const {chromium} = require('playwright');
       await p.addInitScript(() => Object.defineProperty(crypto,'randomUUID',{value:undefined,configurable:true}));
       await p.goto(process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/');
       async function tab(id) {
-        if (width<769 && ['debts','networth'].includes(id)) await p.locator('#tabStrip summary').click();
+        if (['debts','networth'].includes(id)) {
+          await p.locator('#tabStrip [data-tab=checking]').click();
+          return p.locator('#accountStrip [data-tab='+id+']').click();
+        }
         await p.locator('#tabStrip [data-tab='+id+']').click();
       }
       await p.evaluate(()=>{

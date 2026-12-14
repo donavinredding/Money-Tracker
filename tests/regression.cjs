@@ -29,9 +29,25 @@ const example={version:2,accounts:{CHECKING:{id:'CHECKING',name:'Checking',verif
     row={...blob,updated_at:'2026-12-13T18:00:00Z'};
     return reply([row]);
    });
+   // Exercise the production backup UI against the mocked endpoint only.
+   await page.route(site, async route => {
+    const response=await route.fetch();
+    await route.fulfill({response,body:(await response.text()).replace(' data-remake-preview','')});
+   });
    await page.goto(site);
-   const go=async tab=>{const link=page.locator('#tabStrip [data-tab="'+tab+'"]');if(!(await link.isVisible()))await page.locator('.money-tools-trigger').click();await link.click();};
+   const go=async tab=>{
+    if(['savings','networth','debts'].includes(tab)){
+      await page.locator('#tabStrip [data-tab=checking]').click();
+      return page.locator('#accountStrip [data-tab='+tab+']').click();
+    }
+    if(['paycheck','apy'].includes(tab)){
+      await page.locator('.money-manage-disclosure summary').click();
+      return page.locator('.money-header-actions [data-tab='+tab+']').click();
+    }
+    await page.locator('#tabStrip [data-tab='+tab+']').click();
+   };
    const header=async selector=>{const link=page.locator(selector);if(!(await link.isVisible()))await page.locator('.money-manage-disclosure summary').click();await link.click();};
+   await page.locator('.remake-report summary').first().click();
    await page.locator('#moneyMonthly').getByText('Monthly cash flow').waitFor();
    assert.equal(await page.evaluate(()=>Math.round(document.documentElement.scrollWidth)),width);
    for(const tab of ['calendar','checking','savings','forecaster','paycheck','networth','debts','apy','dashboard']){
@@ -68,18 +84,21 @@ const example={version:2,accounts:{CHECKING:{id:'CHECKING',name:'Checking',verif
      ];
      app.expandRecurringTemplates();app.recalculateBalances();app.switchTab('dashboard');
    });
+   await page.locator('.remake-report summary').first().click();
    await page.locator('#dashSpendingRange').selectOption('last_week');
-   await page.locator('#dashBillRange').selectOption('14');
-   await page.locator('#dashUpcomingBills').getByText('Fixture planned bill').first().waitFor();
-   const paid=page.locator('#dashUpcomingBills [title="Mark as Paid"]').first();
-   const paidId=await paid.getAttribute('data-ui-value');
-   await paid.click();
-   assert.equal(await page.locator('#dashUpcomingBills [data-ui-value="'+paidId+'"]').count(),0);
+   const fixtureDate=await page.evaluate(()=>app.state.transactions.find(t=>t.id==='planned_0').date);
+   await go('calendar');
+   await page.locator('#calendarGrid [data-calendar-date="'+fixtureDate+'"]').click();
+   const drawer=page.locator('#dayDrawer.active');
+   await drawer.getByRole('button',{name:'Mark as Paid',exact:true}).click();
+   assert.equal(await drawer.getByRole('button',{name:'Mark as Paid',exact:true}).count(),0);
+   await drawer.getByRole('button',{name:'Close',exact:true}).click();
    await page.locator('#tabStrip [data-tab=checking]').click();
    await page.locator('tr[data-tx-row=test_checking] select').selectOption('Dining');
    assert.equal(await page.evaluate(()=>app.state.transactions.find(t=>t.id==='test_checking').flow),'Flexible Spending');
    await page.locator('#tabStrip [data-tab=dashboard]').click();
    assert.equal(await page.locator('#dashSpendingRange').inputValue(),'last_week');
+   await page.locator('.remake-report summary').first().click();
    assert.match(await page.locator('#moneyMonthly').innerText(),/\$37\.00/);
    await header('#moneyBackupButton');
    await page.getByText('How to move a profile to another device').click();

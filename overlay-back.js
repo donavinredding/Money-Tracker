@@ -5,7 +5,6 @@
 (() => {
   const stateKey = 'moneyTrackerOverlayDepth';
   const menus = '.checking-actions, .money-header-disclosure';
-  const mobile = matchMedia('(max-width: 768px)');
   const container = document.getElementById('modalContainer');
   const cloud = document.querySelector('.money-backup-dialog');
   const readDepth = state => {
@@ -27,7 +26,7 @@
       });
     }
     for (const menu of document.querySelectorAll(menus)) {
-      if (menu.open && (mobile.matches || !menu.classList.contains('money-header-disclosure'))) {
+      if (menu.open) {
         open.push(() => {
           menu.open = false;
           menu.querySelector('summary')?.focus({preventScroll:true});
@@ -112,6 +111,5 @@
   document.addEventListener('toggle', event => {
     if (event.target.matches?.(menus)) schedule();
   }, true);
-  mobile.addEventListener('change', schedule);
   schedule();
 })();

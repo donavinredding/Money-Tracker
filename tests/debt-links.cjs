@@ -70,7 +70,7 @@ const {chromium}=require('playwright');
    assert.match(lines,/Example Store Payment · -\$75\.00/);
    assert.match(lines,/Example Home · -\$540\.00/);
    assert.doesNotMatch(lines,/final payment/);
-   await planner.getByText('Forecast settings & starting balances',{exact:true}).click();
+   await planner.getByText('Plan settings & assumptions',{exact:true}).click();
    await planner.getByRole('checkbox',{name:'Include debt payments'}).uncheck();
    assert.doesNotMatch(await day.innerText(),/Example Store Payment|Example Home/);
    await planner.getByRole('checkbox',{name:'Include debt payments'}).check();

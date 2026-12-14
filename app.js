@@ -1,3 +1,8 @@
+// The redesign preview must never open or migrate the live browser profile.
+const trackerStorageKey = key => document.documentElement.hasAttribute('data-remake-preview')
+  ? 'REMAKE_PREVIEW_' + key : key;
+const accountViews = { checking: 'Checking', savings: 'Savings', debts: 'Debts', networth: 'Net worth' };
+const optionalViews = { paycheck: 'Paycheck estimator', apy: 'Savings interest' };
 /* =========================================
    MONEY TRACKER APP - STEP 5 (REVIEWED + PRIORITY RULES)
    ========================================= */
@@ -125,14 +130,12 @@ class MoneyTrackerApp {
     this.searchQuery = '';
     this.stagedFiles = [];
     this.editingStateCode = null;
-    this._piManual = false;
     this._settingsTab = 'profiles';
     this.editingRuleIndex = null;
     this._eventsBound = false;
     this.showLockedOnly = false;
     this.spendingRange = 'last_month';
     this.spendingCustom = 30;
-    this.upcomingBillsRange = 7;
     this.safeToSpendMode = 'paycheck';
   }
 
@@ -255,12 +258,12 @@ class MoneyTrackerApp {
      ============================================================ */
 
   loadTheme() {
-    try { return JSON.parse(localStorage.getItem('MONEY_TRACKER_THEME')) || {}; }
+    try { return JSON.parse(localStorage.getItem(trackerStorageKey('MONEY_TRACKER_THEME'))) || {}; }
     catch (e) { return {}; }
   }
   saveTheme(theme) {
     this.theme = theme;
-    localStorage.setItem('MONEY_TRACKER_THEME', JSON.stringify(theme));
+    localStorage.setItem(trackerStorageKey('MONEY_TRACKER_THEME'), JSON.stringify(theme));
   }
   applyTheme(theme) {
     const root = document.documentElement;
@@ -298,7 +301,7 @@ class MoneyTrackerApp {
     this.searchQuery = '';
     this.showLockedOnly = false;
     this.moneySelectedMonth = null;
-    localStorage.setItem('MONEY_TRACKER_ACTIVE_PROFILE', name);
+    localStorage.setItem(trackerStorageKey('MONEY_TRACKER_ACTIVE_PROFILE'), name);
 
     this.expandRecurringTemplates();
     this.recalculateBalances();
@@ -334,7 +337,7 @@ class MoneyTrackerApp {
     if (!this.saveProfiles(fresh)) return;
 
     this.activeProfile = name;
-    localStorage.setItem('MONEY_TRACKER_ACTIVE_PROFILE', name);
+    localStorage.setItem(trackerStorageKey('MONEY_TRACKER_ACTIVE_PROFILE'), name);
     this.showToast(`Saved as "${name}"`);
     this.openSettingsModal('home');
   }
@@ -791,16 +794,16 @@ class MoneyTrackerApp {
 
   loadStateSafe() {
     let profiles = {};
-    try { profiles = JSON.parse(localStorage.getItem('MONEY_TRACKER_PROFILES')) || {}; }
+    try { profiles = JSON.parse(localStorage.getItem(trackerStorageKey('MONEY_TRACKER_PROFILES'))) || {}; }
     catch (e) { profiles = {}; }
 
-    let activeName = localStorage.getItem('MONEY_TRACKER_ACTIVE_PROFILE');
+    let activeName = localStorage.getItem(trackerStorageKey('MONEY_TRACKER_ACTIVE_PROFILE'));
     if (!activeName || !profiles[activeName]) {
       const keys = Object.keys(profiles);
       activeName = keys.length ? keys[0] : 'Default';
     }
 
-    const legacy = localStorage.getItem('MONEY_TRACKER_STATE_V3');
+    const legacy = localStorage.getItem(trackerStorageKey('MONEY_TRACKER_STATE_V3'));
     if (legacy && !profiles[activeName]?.state) {
       try {
         const parsedLegacy = JSON.parse(legacy);
@@ -808,8 +811,8 @@ class MoneyTrackerApp {
           state: parsedLegacy,
           savedAt: new Date().toISOString()
         };
-        localStorage.setItem('MONEY_TRACKER_PROFILES', JSON.stringify(profiles));
-        localStorage.removeItem('MONEY_TRACKER_STATE_V3');
+        localStorage.setItem(trackerStorageKey('MONEY_TRACKER_PROFILES'), JSON.stringify(profiles));
+        localStorage.removeItem(trackerStorageKey('MONEY_TRACKER_STATE_V3'));
       } catch (e) { console.error('Legacy migration failed:', e); }
     }
 
@@ -857,8 +860,8 @@ class MoneyTrackerApp {
     this._bootstrapProfiles = profiles;
     this._bootstrapActive = activeName;
     try {
-      localStorage.setItem('MONEY_TRACKER_PROFILES', JSON.stringify(profiles));
-      localStorage.setItem('MONEY_TRACKER_ACTIVE_PROFILE', activeName);
+      localStorage.setItem(trackerStorageKey('MONEY_TRACKER_PROFILES'), JSON.stringify(profiles));
+      localStorage.setItem(trackerStorageKey('MONEY_TRACKER_ACTIVE_PROFILE'), activeName);
     } catch (e) {
       console.error('Boot save failed:', e);
       setTimeout(() => alert('Storage is full. Your data may not save. Please export and remove unused profiles.'), 100);
@@ -1015,14 +1018,14 @@ class MoneyTrackerApp {
   _flushState() {
     if (this.saveTimeout) { clearTimeout(this.saveTimeout); this.saveTimeout = null; }
     try {
-      const profiles = JSON.parse(localStorage.getItem('MONEY_TRACKER_PROFILES')) || {};
+      const profiles = JSON.parse(localStorage.getItem(trackerStorageKey('MONEY_TRACKER_PROFILES'))) || {};
       const compactState = { ...this.state, transactions: this.collapseRecurringForStorage() };
       profiles[this.activeProfile] = {
         state: compactState,
         savedAt: new Date().toISOString()
       };
-      localStorage.setItem('MONEY_TRACKER_PROFILES', JSON.stringify(profiles));
-      localStorage.setItem('MONEY_TRACKER_ACTIVE_PROFILE', this.activeProfile);
+      localStorage.setItem(trackerStorageKey('MONEY_TRACKER_PROFILES'), JSON.stringify(profiles));
+      localStorage.setItem(trackerStorageKey('MONEY_TRACKER_ACTIVE_PROFILE'), this.activeProfile);
       this.checkStorageHealth();
       return true;
     } catch (e) {
@@ -1038,12 +1041,12 @@ class MoneyTrackerApp {
   }
 
   loadProfiles() {
-    try { return JSON.parse(localStorage.getItem('MONEY_TRACKER_PROFILES')) || {}; }
+    try { return JSON.parse(localStorage.getItem(trackerStorageKey('MONEY_TRACKER_PROFILES'))) || {}; }
     catch (e) { return {}; }
   }
   saveProfiles(profiles) {
     try {
-      localStorage.setItem('MONEY_TRACKER_PROFILES', JSON.stringify(profiles));
+      localStorage.setItem(trackerStorageKey('MONEY_TRACKER_PROFILES'), JSON.stringify(profiles));
       return true;
     } catch (e) {
       console.error('saveProfiles failed:', e);
@@ -1279,11 +1282,10 @@ class MoneyTrackerApp {
 
     const mobileHeader = window.matchMedia('(max-width: 768px)');
     const headerDisclosures = document.querySelectorAll('.money-header-disclosure');
-    const syncHeader = () => headerDisclosures.forEach(item => { item.open = !mobileHeader.matches; });
+    const syncHeader = () => headerDisclosures.forEach(item => { item.open = false; });
     syncHeader();
     mobileHeader.addEventListener('change', syncHeader);
-    const openDisclosures = () => document.querySelectorAll(mobileHeader.matches
-      ? '.money-header-disclosure[open], .checking-actions[open]' : '.checking-actions[open]');
+    const openDisclosures = () => document.querySelectorAll('.money-header-disclosure[open], .checking-actions[open]');
     document.addEventListener('click', (e) => {
       for (const disclosure of openDisclosures()) {
         if (!disclosure.contains(e.target)) disclosure.open = false;
@@ -1300,7 +1302,7 @@ class MoneyTrackerApp {
       }
     }, true);
     document.querySelector('.money-header-actions').addEventListener('click', (e) => {
-      if (!mobileHeader.matches || !e.target.closest('button')) return;
+      if (!e.target.closest('button')) return;
       const details = e.currentTarget.closest('details');
       details.open = false;
       details.querySelector('summary')?.focus();
@@ -1324,6 +1326,15 @@ class MoneyTrackerApp {
         if (action === 'switchTab') {
           e.preventDefault();
           this.switchTab(actionEl.dataset.tab);
+          if (actionEl.hasAttribute('data-show-snowball')) {
+            const snowball = document.querySelector('.mp-snowball');
+            if (snowball) {
+              snowball.open = true;
+              const summary = snowball.querySelector('summary');
+              summary?.focus({preventScroll:true});
+              summary?.scrollIntoView({block:'start'});
+            }
+          }
           return;
         }
         if (MONEY_UI_ACTIONS.has(action) && typeof this[action] === 'function') {
@@ -1412,14 +1423,29 @@ class MoneyTrackerApp {
     if (tabId !== 'calendar' && this.currentDrawerDate) this.closeDrawer();
     this.currentTab = tabId;
     document.querySelectorAll('#tabStrip button[data-tab]').forEach(b => {
-      const active = b.dataset.tab === tabId;
+      const active = b.dataset.tab === tabId || (b.dataset.tab === 'checking' && Object.hasOwn(accountViews, tabId));
       b.classList.toggle('active', active);
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
-    document.querySelector('.money-tools-trigger')?.classList.toggle(
-      'active', !!document.querySelector('.money-tool-links [aria-current="page"]')
-    );
+    const strip = document.getElementById('accountStrip');
+    strip.hidden = !Object.hasOwn(accountViews, tabId);
+    // Preserve focus while switching account views: the buttons stay mounted.
+    if (!strip.firstElementChild) {
+      for (const [id, label] of Object.entries(accountViews)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn';
+        button.dataset.action = 'switchTab';
+        button.dataset.tab = id;
+        button.textContent = label;
+        strip.append(button);
+      }
+    }
+    strip.querySelectorAll('button').forEach(button => {
+      if (button.dataset.tab === tabId) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
     this.renderTabContent(tabId);
   }
 
@@ -1444,10 +1470,19 @@ class MoneyTrackerApp {
       apy: () => this.tplApy()
     };
     main.innerHTML = (t[tabId] || t.checking)();
+    if (Object.hasOwn(optionalViews, tabId)) {
+      const title = document.createElement('h1');
+      title.className = 'remake-heading';
+      title.textContent = optionalViews[tabId];
+      main.prepend(title);
+    }
 
     try {
       if (tabId === 'dashboard') this.renderDashboardView();
-      if (tabId === 'checking') this.renderCheckingView();
+      if (tabId === 'checking') {
+        this.renderCheckingView();
+        document.getElementById('checkingHistory')?.addEventListener('toggle', () => this.renderCheckingChart());
+      }
       if (tabId === 'savings') this.renderSavingsView();
       if (tabId === 'networth') this.renderNetWorthView();
       if (tabId === 'debts') this.renderDebtsView();
@@ -1467,56 +1502,12 @@ class MoneyTrackerApp {
 
   tplDashboard() {
     return `
-      <section class="view-container active">
-
-        <div id="dashHero" style="margin-bottom:1.25rem;"></div>
-
-        <div class="stat-header" id="dashboardStats"></div><section id="moneyMonthly" class="card money-monthly" aria-label="Monthly cash flow"></section>
-        
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; margin-top:1.5rem; flex-wrap:wrap; gap:0.5rem;">
-          <h2 style="font-size:1.1rem; font-weight:700; margin:0;">Overview</h2>
-          <div style="display:flex; align-items:center; gap:0.5rem;">
-            <span style="font-size:0.8rem; color:var(--text-muted);">Timeframe:</span>
-            <select id="dashBillRange" data-ui-change="h0" style="width:auto; min-width:130px; padding:0.35rem 0.5rem; font-size:0.8rem; border-radius:var(--radius-sm); background:var(--bg-base); color:var(--text-main); border:1px solid var(--border-subtle);">
-              <option value="7" ${this.upcomingBillsRange === 7 ? 'selected' : ''}>Next / Past 1 Week</option>
-              <option value="14" ${this.upcomingBillsRange === 14 ? 'selected' : ''}>Next / Past 2 Weeks</option>
-              <option value="21" ${this.upcomingBillsRange === 21 ? 'selected' : ''}>Next / Past 3 Weeks</option>
-              <option value="28" ${this.upcomingBillsRange === 28 ? 'selected' : ''}>Next / Past 4 Weeks</option>
-            </select>
-          </div>
-        </div>
-        
-        <!-- Changed to Flexbox for perfect stretching -->
-        <div style="display:flex; flex-wrap:wrap; gap:1.5rem;">
-          
-          <!-- UPCOMING BILLS CARD -->
-          <div class="card" style="flex:1; min-width:min(100%, 320px); display:flex; flex-direction:column;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-              <h3 style="font-size:1rem; font-weight:600; margin:0;">Upcoming Bills</h3>
-              <button class="btn btn-sm" data-action="switchTab" data-tab="calendar">Calendar</button>
-            </div>
-            <div id="dashUpcomingBills" style="flex:1; overflow-y:auto; max-height:420px; padding-right:4px;"></div>
-          </div>
-
-          <!-- RECENT ACTIVITY CARD -->
-          <div class="card" style="flex:1; min-width:min(100%, 320px); display:flex; flex-direction:column;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-              <h3 style="font-size:1rem; font-weight:600;">Recent Activity</h3>
-              <button class="btn btn-sm" data-action="switchTab" data-tab="checking">View All</button>
-            </div>
-            <div id="dashRecentActivity" style="flex:1; overflow-y:auto; max-height:420px; padding-right:4px;"></div>
-          </div>
-
-          <!-- TOP VAULTS CARD -->
-          <div class="card" style="flex:1; min-width:min(100%, 320px); display:flex; flex-direction:column;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-              <h3 style="font-size:1rem; font-weight:600;">Top Vaults</h3>
-              <button class="btn btn-sm" data-action="switchTab" data-tab="savings">Savings</button>
-            </div>
-            <div id="dashVaults" style="flex:1; overflow-y:auto; max-height:420px; padding-right:4px;"></div>
-          </div>
-
-          <!-- SPENDING DONUT -->
+      <section class="view-container active remake-today">
+        <h1 class="remake-heading">Today</h1>
+        <div id="dashHero"></div>
+        <details class="card remake-report">
+          <summary>Monthly activity & spending</summary>
+          <section id="moneyMonthly" class="money-monthly" aria-label="Monthly cash flow"></section>
           <div class="card" style="flex-basis:100%; width:100%;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
               <h3 style="font-size:1rem; font-weight:600;">Spending by Category</h3>
@@ -1534,165 +1525,14 @@ class MoneyTrackerApp {
             </div>
           </div>
 
-        </div>
+        </details>
       </section>`;
   }
 
   renderDashboardView() {
     renderMoneyMonthly(this);
     this.renderPaydayPlan();
-
-    const chk = this.getBalances('CHECKING');
-    const sav = this.getBalances('SAVINGS');
-    const nw = chk.available + sav.available + chk.vaults;
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const getProjectedBalance = (days) => {
-      const targetDate = new Date(today);
-      targetDate.setDate(today.getDate() + days);
-
-      const upcoming = this.state.transactions.filter(t => {
-        if (t.status !== 'estimated' || t.deletedAt || t.account !== 'CHECKING') return false;
-        const txDate = new Date(t.date + 'T00:00:00');
-        return txDate >= today && txDate <= targetDate;
-      });
-
-      const upcomingTotal = upcoming.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0);
-      return chk.available + upcomingTotal;
-    };
-
-    const proj7 = getProjectedBalance(7);
-    const proj14 = getProjectedBalance(14);
-    const proj21 = getProjectedBalance(21);
-    const proj30 = getProjectedBalance(30);
-
-    const stats = document.getElementById('dashboardStats');
-    if (stats) stats.innerHTML = `
-      <div class="stat-card">
-        <div class="stat-label">Total Net Worth</div>
-        <div class="stat-value mono" style="color:var(--accent-positive)">$${nw.toFixed(2)}</div>
-        <div class="stat-subtext">Checking + Savings + Vaults</div>
-      </div>
-      
-      <div class="stat-card" style="border-color: rgba(0, 229, 255, 0.3); background: linear-gradient(180deg, rgba(0,229,255,0.05) 0%, var(--bg-surface) 100%);">
-        <div class="stat-label" style="margin-bottom:0.5rem;">Projected Checking Balance</div>
-        
-        <div style="display:flex; justify-content:space-between; margin-bottom:0.25rem; align-items:center;">
-           <span style="font-size:0.8rem; color:var(--text-muted);">Next 7 Days</span>
-           <span class="mono" style="font-weight:700; color:${proj7 >= 0 ? 'var(--accent-positive)' : 'var(--accent-negative)'};">$${proj7.toFixed(2)}</span>
-        </div>
-        
-        <div style="display:flex; justify-content:space-between; margin-bottom:0.25rem; align-items:center;">
-           <span style="font-size:0.8rem; color:var(--text-muted);">Next 14 Days</span>
-           <span class="mono" style="font-weight:700; color:${proj14 >= 0 ? 'var(--accent-positive)' : 'var(--accent-negative)'};">$${proj14.toFixed(2)}</span>
-        </div>
-
-        <div style="display:flex; justify-content:space-between; margin-bottom:0.25rem; align-items:center;">
-           <span style="font-size:0.8rem; color:var(--text-muted);">Next 21 Days</span>
-           <span class="mono" style="font-weight:700; color:${proj21 >= 0 ? 'var(--accent-positive)' : 'var(--accent-negative)'};">$${proj21.toFixed(2)}</span>
-        </div>
-        
-        <div style="display:flex; justify-content:space-between; align-items:center; padding-top:0.25rem; border-top:1px dashed var(--border-subtle);">
-           <span style="font-size:0.8rem; color:var(--text-muted);">Next 30 Days</span>
-           <span class="mono" style="font-weight:700; color:${proj30 >= 0 ? 'var(--accent-positive)' : 'var(--accent-negative)'};">$${proj30.toFixed(2)}</span>
-        </div>
-      </div>
-    `;
-
-    // 1. Upcoming Bills
-    const nextWeek = new Date(today);
-    nextWeek.setDate(today.getDate() + this.upcomingBillsRange);
-
-    const bills = this.state.transactions.filter(t => {
-      if (!this.canMarkBillAsPaid(t)) return false;
-      const txDate = new Date(t.date + 'T00:00:00');
-      return txDate >= today && txDate <= nextWeek;
-    }).sort((a, b) => new Date(a.date) - new Date(b.date));
-
-    const billsEl = document.getElementById('dashUpcomingBills');
-    if (billsEl) {
-      if (!bills.length) {
-        billsEl.innerHTML = '<div style="color:var(--text-muted); font-size:0.85rem; text-align:center; padding:1rem 0;">No bills due in this period. 🎉</div>';
-      } else {
-        billsEl.innerHTML = bills.map(t => `
-          <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-base); padding:0.6rem 0.85rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-bottom:0.5rem;">
-            <div style="min-width:0; flex:1;">
-              <div style="font-weight:600; font-size:0.85rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(t.nickname || t.description)}</div>
-              <div style="font-size:0.7rem; color:var(--text-dim);">${this.escapeHtml(t.date)}</div>
-            </div>
-            <div style="display:flex; align-items:center; gap:0.5rem; flex-shrink:0;">
-              <span class="mono" style="font-weight:700; color:var(--accent-negative);">-$${Math.abs(t.amount).toFixed(2)}</span>
-              <button class="btn btn-sm" data-ui-click="h16" data-ui-value="${this.escapeHtml(t.id)}" style="padding: 2px 6px; font-size: 11px; background: rgba(0,255,157,0.1); border-color: var(--accent-positive); color: var(--accent-positive);" title="Mark as Paid">✅</button>
-            </div>
-          </div>
-        `).join('');
-      }
-    }
-
-    // 2. Recent Activity (Filtered by the Timeframe dropdown)
-    const pastDate = new Date(today);
-    pastDate.setDate(today.getDate() - this.upcomingBillsRange);
-
-    const recent = this.state.transactions
-      .filter(t => {
-        if (t.status === 'estimated' || t.deletedAt) return false;
-        const txDate = new Date(t.date + 'T00:00:00');
-        return txDate >= pastDate && txDate <= new Date(); // Included up to end of today
-      })
-      .sort((a, b) => new Date(b.date) - new Date(a.date))
-      .slice(0, 20); // Increased limit to show more history
-
-    const recentEl = document.getElementById('dashRecentActivity');
-    if (recentEl) {
-      if (!recent.length) {
-        recentEl.innerHTML = `<div style="color:var(--text-muted); font-size:0.85rem; text-align:center; padding:1rem 0;">No activity in the past ${this.upcomingBillsRange} days.</div>`;
-      } else {
-        recentEl.innerHTML = recent.map(t => `
-          <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-base); padding:0.6rem 0.85rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-bottom:0.5rem;">
-            <div style="min-width:0;">
-              <div style="font-weight:600; font-size:0.85rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(t.nickname || t.description)}</div>
-              <div style="font-size:0.7rem; color:var(--text-dim);">${this.escapeHtml(t.date)} · ${this.escapeHtml(t.category)}</div>
-            </div>
-            <span class="mono" style="font-weight:700; color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'};">$${parseFloat(t.amount).toFixed(2)}</span>
-          </div>
-        `).join('');
-      }
-    }
-
-    // 3. Top Vaults
-    const vaultsEl = document.getElementById('dashVaults');
-    if (vaultsEl) {
-      const vaults = [...(this.state.vaults || [])].sort((a, b) => (parseFloat(b.balance) || 0) - (parseFloat(a.balance) || 0)).slice(0, 4);
-      const totalVaults = (this.state.vaults || []).reduce((s, v) => s + (parseFloat(v.balance) || 0), 0);
-
-      if (!vaults.length) {
-        vaultsEl.innerHTML = '<div style="color:var(--text-muted); font-size:0.85rem; text-align:center; padding:1rem 0;">No vaults created yet.</div>';
-      } else {
-        vaultsEl.innerHTML = vaults.map(v => {
-          const pct = totalVaults > 0 ? (parseFloat(v.balance) / totalVaults) * 100 : 0;
-          return `
-          <div style="margin-bottom:0.85rem;">
-            <div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-bottom:0.35rem;">
-              <span style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(v.name)}</span>
-              <span class="mono" style="font-weight:600; color:var(--accent-positive);">$${(parseFloat(v.balance) || 0).toFixed(2)}</span>
-            </div>
-            <div style="height:6px; background:var(--bg-elevated); border-radius:3px; overflow:hidden;">
-              <div style="height:100%; width:${pct}%; background:var(--accent-primary); border-radius:3px;"></div>
-            </div>
-          </div>`;
-        }).join('');
-      }
-    }
-
-    // 4. Render Donut
-    setTimeout(() => this.renderDashDonut(), 30);
-  }
-
-  updateDashBillRange(val) {
-    this.upcomingBillsRange = parseInt(val);
-    this.renderDashboardView();
+    document.querySelector('.remake-report')?.addEventListener('toggle', () => this.renderDashDonut());
   }
 
   canMarkBillAsPaid(t) {
@@ -1742,11 +1582,11 @@ class MoneyTrackerApp {
     return `
   <section class="view-container active">
     <div class="stat-header" id="checkingStats"></div>
-    <div class="card" style="margin-bottom:1.5rem;">
+    <details class="card remake-report" id="checkingHistory">
+      <summary>Checking balance history</summary>
       <div class="money-chart-heading" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-        <h3 style="font-size:1rem; font-weight:600;">Checking Balance History</h3>
+
         <div style="display:flex; gap:0.5rem; align-items:center;">
-          <button class="btn btn-sm" data-action="renderCharts" title="Refresh charts">🔄</button>
           <div style="display:flex; gap:0.5rem;">
             <button class="btn btn-sm chart-mode-btn active-mode" data-chart-range="week">week</button>
             <button class="btn btn-sm chart-mode-btn" data-chart-range="month">month</button>
@@ -1755,7 +1595,7 @@ class MoneyTrackerApp {
         </div>
       </div>
       <canvas id="checkingChart" height="260" style="width:100%; display:block;"></canvas>
-    </div>
+    </details>
     <div class="table-toolbar">
       <div class="search-box">
         <input type="text" id="checkingSearch" placeholder="Search transactions..." value="${this.escapeHtml(this.searchQuery)}" title="Search by description, nickname, or category">
@@ -1877,15 +1717,11 @@ class MoneyTrackerApp {
             <div id="loanList"></div>
             <div id="creditCardList"></div>
           </div>
-          <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-              <h3 style="font-size:1rem; font-weight:600;">What-If Payoff Simulator</h3>
-              <button class="btn btn-sm" data-action="renderCharts" title="Refresh charts">🔄</button>
-            </div>
-            <div id="loanSimControls"></div>
-            <div id="loanSimResults"></div>
-            <canvas id="debtChart" height="220" style="width:100%; display:block; margin-top:1rem;"></canvas>
-          </div>
+          <aside class="card remake-debt-card">
+            <h3>Compare payoff plans</h3>
+            <p>See how extra payments and rolling paid-off payments forward change the timeline.</p>
+            <button class="btn btn-sm" data-action="switchTab" data-tab="forecaster" data-show-snowball>Open Debt snowball</button>
+          </aside>
         </div>
       </section>`;
   }
@@ -1973,16 +1809,6 @@ class MoneyTrackerApp {
         <summary>List of transactions by day</summary>
         <div class="calendar-mobile-view" id="calendarMobileList"></div>
       </details>
-      <div class="card" style="margin-top:1.25rem;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-          <h3 style="font-size:1rem; font-weight:600;">Cumulative Net Cash Flow</h3>
-          <button class="btn btn-sm" data-action="renderCalendarChart" title="Refresh chart">🔄</button>
-        </div>
-        <canvas id="calendarChart" height="260" style="width:100%; display:block;"></canvas>
-        <div style="font-size:0.7rem; color:var(--text-dim); margin-top:0.5rem; text-align:center;">
-          Running income minus expenses · Transfers excluded
-        </div>
-      </div>
     </section>`;
   }
 
@@ -1992,7 +1818,7 @@ class MoneyTrackerApp {
       <section id="moneyPlanner" aria-label="Checking cash-flow planner"></section>
       <template id="forecasterMonthlyTemplate">
       <details class="mp-details mp-monthly" id="monthlyForecaster">
-        <summary>Monthly calculator</summary>
+        <summary>Legacy monthly estimates</summary>
         <p class="mp-muted">Monthly averages use the same scenario switches above. The date graph only uses scheduled or dated changes.</p>
       <div class="card" style="margin-bottom:1.25rem;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
@@ -2067,11 +1893,6 @@ class MoneyTrackerApp {
     if (this._apyT) clearTimeout(this._apyT);
     this._apyT = setTimeout(() => this.renderAPY(), 250);
   }
-  debouncedDebtSim() {
-    if (this._dsT) clearTimeout(this._dsT);
-    this._dsT = setTimeout(() => this.renderDebtSimulation(), 250);
-  }
-
   money(v, opts) {
     const n = parseFloat(v) || 0;
     return '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -3093,145 +2914,10 @@ class MoneyTrackerApp {
     } catch (e) { console.error("Calendar error:", e); }
   }
 
-  renderCalendarChart() {
-    const canvas = document.getElementById('calendarChart');
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-
-    const ctx = canvas.getContext('2d');
-    const H = 260;
-    canvas.width = rect.width * window.devicePixelRatio;
-    canvas.height = H * window.devicePixelRatio;
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-    ctx.clearRect(0, 0, rect.width, H);
-
-    const year = this.calendarMonth.getFullYear();
-    const month = this.calendarMonth.getMonth();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
-
-    // FIXED: Removed 't.status !== estimated' so it includes recurring items
-    const allTxs = [
-      ...this.state.transactions.filter(t => !t.deletedAt && t.date && t.date.startsWith(monthPrefix)),
-      ...this.state.pendingItems.filter(t => t.date && t.date.startsWith(monthPrefix))
-    ];
-
-    if (allTxs.length === 0) {
-      ctx.fillStyle = '#8a8f9e';
-      ctx.font = '13px Inter';
-      ctx.textAlign = 'center';
-      ctx.fillText('No transactions this month', rect.width / 2, H / 2);
-      return;
-    }
-
-    const dailyNet = new Array(daysInMonth).fill(0);
-    allTxs.forEach(t => {
-      const flow = t.flow || CATEGORY_FLOW_MAP[t.category] || '';
-      if (flow === 'Internal Transfer' || t.category === 'Transfers') return;
-      const amt = parseFloat(t.amount) || 0;
-      const day = parseInt(t.date.slice(8, 10), 10);
-      if (day >= 1 && day <= daysInMonth) dailyNet[day - 1] += amt;
-    });
-
-    const cumulative = [];
-    let running = 0;
-    for (let d = 0; d < daysInMonth; d++) {
-      running += dailyNet[d];
-      cumulative.push(running);
-    }
-
-    const minV = Math.min(0, ...cumulative);
-    const maxV = Math.max(0, ...cumulative);
-    const span = (maxV - minV) || 10;
-    const pad = span * 0.1;
-    const yMin = minV - pad;
-    const yMax = maxV + pad;
-
-    const padL = 60, padR = 20, padT = 24, padB = 34;
-    const chartW = rect.width - padL - padR;
-    const chartH = H - padT - padB;
-    const getX = i => padL + (i / Math.max(1, daysInMonth - 1)) * chartW;
-    const getY = v => padT + (1 - (v - yMin) / (yMax - yMin)) * chartH;
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-    ctx.lineWidth = 1;
-    ctx.fillStyle = '#5a5e6b';
-    ctx.font = '10px JetBrains Mono';
-    ctx.textAlign = 'right';
-    for (let i = 0; i <= 4; i++) {
-      const y = padT + (chartH / 4) * i;
-      ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(rect.width - padR, y);
-      ctx.stroke();
-      const val = yMax - ((yMax - yMin) / 4) * i;
-      ctx.fillText(this.fmt(val), padL - 6, y + 3);
-    }
-
-    if (yMin <= 0 && yMax >= 0) {
-      const zeroY = getY(0);
-      ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(padL, zeroY);
-      ctx.lineTo(rect.width - padR, zeroY);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    ctx.beginPath();
-    cumulative.forEach((v, i) => {
-      const x = getX(i);
-      const y = getY(v);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.lineTo(getX(daysInMonth - 1), padT + chartH);
-    ctx.lineTo(getX(0), padT + chartH);
-    ctx.closePath();
-    const grad = ctx.createLinearGradient(0, padT, 0, padT + chartH);
-    grad.addColorStop(0, 'rgba(0,229,255,0.28)');
-    grad.addColorStop(1, 'rgba(0,229,255,0)');
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.strokeStyle = '#00e5ff';
-    ctx.lineWidth = 2.5;
-    cumulative.forEach((v, i) => {
-      const x = getX(i);
-      const y = getY(v);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-
-    const lastX = getX(daysInMonth - 1);
-    const lastY = getY(cumulative[daysInMonth - 1]);
-    ctx.beginPath();
-    ctx.fillStyle = '#00e5ff';
-    ctx.arc(lastX, lastY, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#5a5e6b';
-    ctx.font = '10px JetBrains Mono';
-    ctx.textAlign = 'center';
-    const maxLabels = Math.floor(chartW / 40);
-    const step = Math.max(1, Math.ceil(daysInMonth / maxLabels));
-    for (let d = 1; d <= daysInMonth; d += step) {
-      ctx.fillText(d, getX(d - 1), H - padB + 16);
-    }
-    if ((daysInMonth - 1) % step !== 0) {
-      ctx.fillText(daysInMonth, getX(daysInMonth - 1), H - padB + 16);
-    }
-  }
-
   changeMonth(btn) {
     const offset = parseInt(btn.dataset.offset) || 0;
     this.calendarMonth = new Date(this.calendarMonth.getFullYear(), this.calendarMonth.getMonth() + offset, 1);
     this.renderCalendarView();
-    this.renderCalendarChart();
   }
 
   openDayDrawer(dateStr) {
@@ -3528,15 +3214,7 @@ class MoneyTrackerApp {
     }
 
     this.renderCreditCards(cards);
-    const simControls = document.getElementById('loanSimControls');
-    if (simControls) {
-      if (loans.length > 0) {
-        simControls.innerHTML = this.buildSimControlsHTML(loans);
-        this.onSimLoanChange();
-      } else {
-        simControls.innerHTML = cards.length ? '<p class="mt-card-note">This simulator is for fixed-term loans. Credit cards have their own estimate under Your Debts.</p>' : '';
-      }
-    }
+
   }
 
   creditCardDate(date) {
@@ -3762,36 +3440,6 @@ class MoneyTrackerApp {
     form.elements.namedItem('name').focus({preventScroll:true});
   }
 
-  buildSimControlsHTML(loans) {
-    return `
-      <div style="margin-bottom:1rem;">
-        <label class="stat-label">Loan</label>
-        <select id="simLoanSelect" data-ui-change="h5">
-          ${loans.map(l => `<option value="${this.escapeHtml(l.id)}">${this.escapeHtml(l.name)} — $${(parseFloat(l.balance) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</option>`).join('')}
-        </select>
-      </div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
-        <div>
-          <label class="stat-label" style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-            <span>P&amp;I Payment ($)</span>
-            <button type="button" class="btn btn-sm"
-                    style="padding:2px 8px; font-size:10px; line-height:1;"
-                    data-ui-click="h17"
-                    title="Recalculate from balance, rate & term">Auto</button>
-          </label>
-          <input type="number" id="simMinPayment" value="0" data-ui-input="h4">
-        </div>
-        <div>
-          <label class="stat-label">Extra Payment ($)</label>
-          <input type="number" id="simExtraPayment" value="0" data-ui-input="h5">
-        </div>
-      </div>
-      <div style="font-size:0.7rem; color:var(--text-dim); margin-top:0.5rem; line-height:1.4;">
-        <strong style="color:var(--text-muted);">P&amp;I</strong> is the part of your payment that pays down the loan.
-        Escrow (taxes &amp; insurance) is separate and doesn't affect payoff.
-      </div>`;
-  }
-
   updateLoanEditorTotal() {
     const pi = parseFloat(document.getElementById('loanPI')?.value) || 0;
     const esc = parseFloat(document.getElementById('loanEscrow')?.value) || 0;
@@ -3804,249 +3452,6 @@ class MoneyTrackerApp {
       actual.hidden = fee === 0;
       actual.textContent = 'Including the fee, you pay ' + moneyUSD.format((current > 0 ? current : pi + esc) + fee) + ' per month.';
     }
-  }
-
-  renderDebtSimulation() {
-    const loans = this.state.loans || [];
-    if (!loans.length) return;
-    const sel = document.getElementById('simLoanSelect');
-    if (!sel) return;
-    const loan = loans.find(l => l.id === sel.value);
-    if (!loan) return;
-
-    const bal = parseFloat(loan.balance) || 0;
-    const rate = parseFloat(loan.rate) || 0;
-    const totalMonths = this.getLoanMonths(loan);
-
-    const autoPI = this.calculatePI(bal, rate, totalMonths);
-    const storedPI = this.getLoanPI(loan);
-
-    let pi;
-    if (this._piManual) {
-      pi = parseFloat(document.getElementById('simMinPayment')?.value) || 0;
-    } else if (storedPI > 0) {
-      pi = storedPI;
-    } else {
-      pi = autoPI;
-    }
-
-    const piEl = document.getElementById('simMinPayment');
-    if (piEl && !this._piManual) piEl.value = pi.toFixed(2);
-
-    const extra = parseFloat(document.getElementById('simExtraPayment')?.value) || 0;
-    const resEl = document.getElementById('loanSimResults');
-    if (!resEl) return;
-    let comparison;
-    try {
-      comparison = MoneyDebt.compare({
-        balanceCents: Math.round(bal * 100), apr: rate,
-        requiredCents: Math.round(pi * 100), extraCents: Math.round(extra * 100)
-      });
-    } catch (error) {
-      resEl.textContent = error.message;
-      this.renderDebtChart([], []);
-      return;
-    }
-    const {plan, baseline, monthsSaved} = comparison;
-    if (plan.status !== 'paid_off') {
-      const message = {
-        negative_amortization: 'This payment does not cover modelled monthly interest. The balance grows.',
-        interest_only: 'This payment does not reduce the principal.',
-        cap: 'This payment does not pay off the balance within the 100-year model limit.'
-      }[plan.status];
-      resEl.textContent = message;
-      this.renderDebtChart([], []);
-      return;
-    }
-    const result = {...plan,totalInterest:plan.interestCents/100};
-    const interestSaved = comparison.interestSavedCents === null ? null : comparison.interestSavedCents / 100;
-
-    const yr = Math.floor(result.months / 12);
-    const mo = result.months % 12;
-    const monthsLabel = yr > 0 ? `${yr} yr${yr !== 1 ? 's' : ''}, ${mo} mo` : `${mo} mo`;
-    const payoffDate = this.formatPayoffDate(result.payoffDate);
-
-    const baselinePayoffDate = baseline.months === null ? '' : this.formatPayoffDate(baseline.payoffDate);
-    const monthOne = plan.schedule[1];
-    const interestMonth1 = (monthOne?.interestCents || 0) / 100;
-    const principalMonth1 = (monthOne?.principalCents || 0) / 100;
-    const paymentMonth1 = (monthOne?.paymentCents || 0) / 100;
-
-    const totalPaid = bal + result.totalInterest;
-    const interestRatio = bal > 0 ? (result.totalInterest / bal) * 100 : 0;
-
-    const hasExtra = extra > 0;
-
-    resEl.innerHTML = `
-      <div style="margin-top:1rem; background:linear-gradient(180deg, rgba(0,229,255,0.06) 0%, rgba(0,229,255,0) 100%); border:1px solid rgba(0,229,255,0.2); border-radius:var(--radius-md); padding:1rem 1.1rem;">
-        <div class="stat-label" style="font-size:0.7rem;">PAYOFF DATE</div>
-        <div class="mono" style="font-size:1.6rem; font-weight:700; color:var(--accent-primary); line-height:1.1; margin-top:2px;">${payoffDate}</div>
-        <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">In ${monthsLabel} from now</div>
-      </div>
-
-      <div style="margin-top:1rem; background:var(--bg-base); border:1px solid var(--border-subtle); border-radius:var(--radius-sm); padding:0.9rem 1rem;">
-        <div class="stat-label" style="font-size:0.65rem; margin-bottom:0.6rem;">MONTH 1 BREAKDOWN · PRINCIPAL &amp; INTEREST ONLY</div>
-        <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
-          <span style="color:var(--text-muted);">Your payment</span>
-          <span class="mono" style="font-weight:600;">$${paymentMonth1.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-        </div>
-        <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
-          <span style="color:var(--text-muted);">├─ Goes to interest</span>
-          <span class="mono" style="color:var(--accent-negative);">$${interestMonth1.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-        </div>
-        <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
-          <span style="color:var(--text-muted);">└─ Goes to principal</span>
-          <span class="mono" style="color:var(--accent-positive);">$${principalMonth1.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-        </div>
-      </div>
-
-      <div style="margin-top:0.75rem; background:var(--bg-base); border:1px solid var(--border-subtle); border-radius:var(--radius-sm); padding:0.9rem 1rem;">
-        <div class="stat-label" style="font-size:0.65rem; margin-bottom:0.6rem;">LIFETIME TOTALS</div>
-        <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
-          <span style="color:var(--text-muted);">Total you'll pay</span>
-          <span class="mono" style="font-weight:600;">$${totalPaid.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-        </div>
-        <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
-          <span style="color:var(--text-muted);">Total interest</span>
-          <span class="mono" style="color:var(--accent-negative); font-weight:600;">$${result.totalInterest.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-        </div>
-        <div style="display:flex; justify-content:space-between; font-size:0.8rem; padding:0.15rem 0; border-top:1px solid var(--border-subtle); margin-top:0.4rem; padding-top:0.5rem;">
-          <span style="color:var(--text-dim);">Interest as % of loan</span>
-          <span class="mono" style="color:var(--text-muted);">${interestRatio.toFixed(1)}%</span>
-        </div>
-      </div>
-
-      ${hasExtra && interestSaved !== null ? `
-      <div style="margin-top:0.75rem; background:rgba(0,255,157,0.06); border:1px solid rgba(0,255,157,0.25); border-radius:var(--radius-sm); padding:0.9rem 1rem;">
-        <div class="stat-label" style="font-size:0.65rem; margin-bottom:0.6rem; color:var(--accent-positive);">✓ WITH $${extra.toFixed(2)} EXTRA / MO</div>
-        <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
-          <span style="color:var(--text-muted);">Payoff instead of</span>
-          <span class="mono" style="color:var(--text-muted); text-decoration:line-through;">${baselinePayoffDate}</span>
-        </div>
-        <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
-          <span style="color:var(--text-muted);">Payoff sooner by</span>
-          <span class="mono" style="color:var(--accent-positive); font-weight:700;">${monthsSaved} mo (${(monthsSaved / 12).toFixed(1)} yr)</span>
-        </div>
-        <div style="display:flex; justify-content:space-between; font-size:0.85rem; padding:0.15rem 0;">
-          <span style="color:var(--text-muted);">Interest saved</span>
-          <span class="mono" style="color:var(--accent-positive); font-weight:700;">$${interestSaved.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-        </div>
-      </div>` : hasExtra ? `<p>The required payment alone does not produce a payoff date in this estimate, so savings cannot be calculated.</p>` : `
-      <div style="margin-top:0.75rem; background:var(--bg-base); border:1px dashed var(--border-subtle); border-radius:var(--radius-sm); padding:0.75rem 1rem; font-size:0.8rem; color:var(--text-muted); text-align:center;">
-        💡 Try entering an <strong>Extra Payment</strong> above to see how much time and interest you can save.
-      </div>`}
-    `;
-
-    resEl.insertAdjacentHTML('beforeend', '<p class="stat-label">Fixed-rate estimate with monthly interest. Excludes escrow, fees, and changes to rates or minimum payments.</p>');
-    const chartRows = rows => rows.map(r => ({month:r.month,balance:r.balanceCents/100}));
-    this.renderDebtChart(chartRows(result.schedule), baseline.status === 'paid_off' ? chartRows(baseline.schedule) : []);
-  }
-
-  onSimLoanChange() {
-    this._piManual = false;
-    const sel = document.getElementById('simLoanSelect');
-    const extraEl = document.getElementById('simExtraPayment');
-
-    if (sel && extraEl) {
-      const loan = this.state.loans.find(l => l.id === sel.value);
-      if (loan && loan.currentPayment) {
-        const pi = this.getLoanPI(loan);
-        const escrow = parseFloat(loan.escrow) || 0;
-        const required = pi + escrow;
-        const extra = Math.max(0, loan.currentPayment - required);
-        extraEl.value = extra.toFixed(2);
-      } else {
-        extraEl.value = '0';
-      }
-    }
-    this.renderDebtSimulation();
-  }
-
-  autoCalcPI() {
-    this._piManual = false;
-    this.renderDebtSimulation();
-    this.showToast('P&I recalculated from loan terms');
-  }
-
-  markPIManual() {
-    this._piManual = true;
-    this.debouncedDebtSim();
-  }
-
-  renderDebtChart(schedule, baselineSchedule) {
-    const canvas = document.getElementById('debtChart');
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-    const ctx = canvas.getContext('2d');
-    const H = 240;
-    canvas.width = rect.width * window.devicePixelRatio;
-    canvas.height = H * window.devicePixelRatio;
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-    ctx.clearRect(0, 0, rect.width, H);
-
-    if (!schedule || schedule.length === 0) {
-      ctx.fillStyle = '#8a8f9e'; ctx.font = '12px Inter'; ctx.textAlign = 'center';
-      ctx.fillText('Adjust P&I to see the payoff projection.', rect.width / 2, H / 2);
-      return;
-    }
-
-    const baseline = baselineSchedule && baselineSchedule.length ? baselineSchedule : schedule;
-    const maxM = Math.max(schedule.length, baseline.length);
-    const maxB = schedule[0].balance;
-    const padL = 55, padR = 20, padT = 30, padB = 34;
-    const chartW = rect.width - padL - padR;
-    const chartH = H - padT - padB;
-    const getX = m => padL + (m / maxM) * chartW;
-    const getY = b => padT + (1 - b / maxB) * chartH;
-
-    const legendY = 14;
-    ctx.font = '600 10px Inter';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#b26bff';
-    ctx.fillRect(padL, legendY - 6, 10, 3);
-    ctx.fillStyle = '#8a8f9e';
-    ctx.fillText('Minimum', padL + 15, legendY);
-    ctx.fillStyle = '#00e5ff';
-    ctx.fillRect(padL + 90, legendY - 6, 10, 3);
-    ctx.fillStyle = '#8a8f9e';
-    ctx.fillText('Your plan', padL + 105, legendY);
-
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1;
-    ctx.fillStyle = '#5a5e6b'; ctx.font = '10px JetBrains Mono'; ctx.textAlign = 'right';
-    for (let i = 0; i <= 4; i++) {
-      const y = padT + (chartH / 4) * i;
-      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(rect.width - padR, y); ctx.stroke();
-      const val = maxB - (maxB / 4) * i;
-      ctx.fillText(this.fmt(val), padL - 6, y + 3);
-    }
-
-    ctx.textAlign = 'center';
-    const totalY = Math.ceil(maxM / 12);
-    const yStep = Math.max(1, Math.ceil(totalY / 5));
-    for (let y = 0; y <= totalY; y += yStep) {
-      ctx.fillText(`Yr ${y}`, getX(y * 12), H - padB + 16);
-    }
-
-    ctx.beginPath(); ctx.strokeStyle = '#b26bff'; ctx.lineWidth = 2;
-    ctx.setLineDash([5, 4]);
-    baseline.forEach((d, i) => { const x = getX(d.month), y = getY(d.balance); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.beginPath();
-    schedule.forEach((d, i) => { const x = getX(d.month), y = getY(d.balance); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
-    ctx.lineTo(getX(schedule[schedule.length - 1].month), padT + chartH);
-    ctx.lineTo(getX(0), padT + chartH);
-    ctx.closePath();
-    const grad = ctx.createLinearGradient(0, padT, 0, padT + chartH);
-    grad.addColorStop(0, 'rgba(0,229,255,0.25)');
-    grad.addColorStop(1, 'rgba(0,229,255,0)');
-    ctx.fillStyle = grad; ctx.fill();
-
-    ctx.beginPath(); ctx.strokeStyle = '#00e5ff'; ctx.lineWidth = 2.5;
-    schedule.forEach((d, i) => { const x = getX(d.month), y = getY(d.balance); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
-    ctx.stroke();
   }
 
   openAddLoanModal() {
@@ -4280,7 +3685,6 @@ class MoneyTrackerApp {
 
     l.paymentFilter = Array.from(document.querySelectorAll('.loan-bill-checkbox:checked')).map(cb => cb.value);
 
-    this._piManual = false;
     this.recalculateLoanBalances();
     this.saveState();
     this.closeModal();
@@ -4740,11 +4144,9 @@ class MoneyTrackerApp {
     try {
       if (this.currentTab === 'dashboard') this.renderDashDonut();
       else if (this.currentTab === 'checking') this.renderCheckingChart();
-      else if (this.currentTab === 'networth') { this.renderNetWorthChart(); this.renderDonutChart(); }
-      else if (this.currentTab === 'debts') this.renderDebtSimulation();
+      else if (this.currentTab === 'networth') this.renderNetWorthChart();
       else if (this.currentTab === 'forecaster') this.renderForecasterChart();
       else if (this.currentTab === 'apy') this.renderAPY();
-      else if (this.currentTab === 'calendar') this.renderCalendarChart();
     } catch (e) { console.error("Chart error:", e); }
   }
 
@@ -4907,18 +4309,6 @@ class MoneyTrackerApp {
   onDashSpendingChange(val) {
     this.spendingRange = val;
     this.renderDashDonut();
-  }
-
-  onSpendingRangeChange(val) {
-    this.spendingRange = val;
-    const input = document.getElementById('spendingCustomVal');
-    if (input) input.style.display = val.startsWith('last_custom') ? 'block' : 'none';
-    this.renderDonutChart();
-  }
-
-  onSpendingCustomInput(val) {
-    this.spendingCustom = parseInt(val) || 1;
-    this.renderDonutChart();
   }
 
   renderDashDonut() {
@@ -7291,7 +6681,7 @@ class MoneyTrackerApp {
 }
 
 
-const MONEY_UI_ACTIONS = new Set(["openCreditCardEditor", "addBracketRow", "addNewRule", "bulkLockSelected", "bulkSoftDeleteSelected", "bulkToggleLockSelected", "bulkUnlockSelected", "cancelRuleEdit", "changeMonth", "clearPendingItem", "clearSelection", "closeDrawer", "closeModal", "commitImport", "deleteLoan", "deleteProfile", "deleteRecurringFromEdit", "deleteRecurringGroup", "deleteRule", "deleteScenario", "deleteTaxState", "deleteVault", "editRule", "emptyTrash", "hardDeletePending", "makeTransactionRecurring", "openPaycheckEdit", "resetPaycheckEdit", "moveRuleDown", "moveRuleUp", "newTaxState", "openAddLoanModal", "openAddPendingModal", "openAddScenarioModal", "openEditBalanceModal", "openEditLoanModal", "openEditRecurringModal", "openEditScenarioModal", "openEditVaultModal", "openImportWizard", "openManageRecurringModal", "openReconcileModal", "openRecurringModal", "openReminderListModal", "openRulesModal", "openSettingsModal", "openTaxBracketModal", "openTransferModal", "openTrashModal", "openVaultModal", "openVaultTransferModal", "permanentlyDeleteTransaction", "recalculateVaultsAndSync", "removeBracketRow", "renderCalendarChart", "renderCharts", "resetTaxBrackets", "restoreTransaction", "saveEditedBalance", "saveEditedLoan", "saveEditedScenario", "saveEditedVault", "saveLoan", "savePendingItem", "saveReconcileItems", "saveRecurringForm", "saveScenario", "saveTaxBrackets", "saveVault", "saveVaultTransfer", "softDeleteTransaction", "startBankSync", "switchProfile", "switchTab", "syncForecaster", "toggleDensity", "toggleLockedFilter", "triggerCsvUpload", "trimRecurringAndClose"]);
+const MONEY_UI_ACTIONS = new Set(["openCreditCardEditor", "addBracketRow", "addNewRule", "bulkLockSelected", "bulkSoftDeleteSelected", "bulkToggleLockSelected", "bulkUnlockSelected", "cancelRuleEdit", "changeMonth", "clearPendingItem", "clearSelection", "closeDrawer", "closeModal", "commitImport", "deleteLoan", "deleteProfile", "deleteRecurringFromEdit", "deleteRecurringGroup", "deleteRule", "deleteScenario", "deleteTaxState", "deleteVault", "editRule", "emptyTrash", "hardDeletePending", "makeTransactionRecurring", "openPaycheckEdit", "resetPaycheckEdit", "moveRuleDown", "moveRuleUp", "newTaxState", "openAddLoanModal", "openAddPendingModal", "openAddScenarioModal", "openEditBalanceModal", "openEditLoanModal", "openEditRecurringModal", "openEditScenarioModal", "openEditVaultModal", "openImportWizard", "openManageRecurringModal", "openReconcileModal", "openRecurringModal", "openReminderListModal", "openRulesModal", "openSettingsModal", "openTaxBracketModal", "openTransferModal", "openTrashModal", "openVaultModal", "openVaultTransferModal", "permanentlyDeleteTransaction", "recalculateVaultsAndSync", "removeBracketRow", "renderCharts", "resetTaxBrackets", "restoreTransaction", "saveEditedBalance", "saveEditedLoan", "saveEditedScenario", "saveEditedVault", "saveLoan", "savePendingItem", "saveReconcileItems", "saveRecurringForm", "saveScenario", "saveTaxBrackets", "saveVault", "saveVaultTransfer", "softDeleteTransaction", "startBankSync", "switchProfile", "switchTab", "syncForecaster", "toggleDensity", "toggleLockedFilter", "triggerCsvUpload", "trimRecurringAndClose"]);
 const moneyUiHandlers = {
 click: {
 h0(event) { app.shareProfileFile(); },
@@ -7311,7 +6701,6 @@ h13(event) { document.getElementById('reminderNewAmount').value = this.dataset.u
 h14(event) { app.handleReminderAction(this.dataset.uiValue, 'future'); },
 h15(event) { app.handleReminderAction(this.dataset.uiValue, 'once'); },
 h16(event) { app.markBillAsPaid(this.dataset.uiValue); },
-h17(event) { app.autoCalcPI(); },
 h18(event) { app.toggleAmountSign('pendingAmount'); },
 h19(event) { app.showToast('✅ Balances match perfectly!'); },
 h20(event) { app.addReconcileItemRow(); },
@@ -7325,19 +6714,15 @@ h0(event) { app.previewThemeColor(this.dataset.uiValue, this.value); },
 h1(event) { app.debouncedPaycheck(); },
 h2(event) { app.debouncedForecaster(); },
 h3(event) { app.debouncedAPY(); },
-h4(event) { app.markPIManual(); },
-h5(event) { app.debouncedDebtSim(); },
 h6(event) { app.filterLoanBills(); },
 h7(event) { app.updateReconcileGap(); },
 h8(event) { app.updateScenarioPreview(); }
 },
 change: {
-h0(event) { app.updateDashBillRange(this.value); },
 h1(event) { app.onDashSpendingChange(this.value); },
 h2(event) { app.updateSafeToSpendMode(this.value); },
 h3(event) { app.calculatePaycheck(); },
 h4(event) { app.updateApySource(); },
-h5(event) { app.onSimLoanChange(); },
 h6(event) { app.loadBracketEditor(this.value); },
 h7(event) { app.onScenarioTypeChange(); },
 h8(event) { app.updateScenarioPreview(); },

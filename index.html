@@ -1,15 +1,15 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-remake-preview>
 
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src https://gxlpmwepweujpbumyqvb.supabase.co; base-uri 'none'; object-src 'none'; form-action 'none'">
-  <title>CSV Money Tracker</title>
+  <title>Money Tracker · Remake preview</title>
   
   <link rel="icon" type="image/webp" href="csvmoneytracker.webp">
-  <link rel="stylesheet" href="style.css?v=20261214-23">
+  <link rel="stylesheet" href="style.css?v=remake-1">
   <link rel="stylesheet" href="forecaster.css?v=20261214-21">
 </head>
 
@@ -29,10 +29,11 @@
           stroke-width="2">
           <polygon points="12 2 2 12 12 22 22 12 12 2"></polygon>
         </svg>
-        <span>CSV MONEY TRACKER</span>
+        <span>Money Tracker</span>
+        <span class="remake-preview-label">Preview</span>
       </div>
   
-      <details open class="money-header-disclosure money-manage-disclosure">
+      <details class="money-header-disclosure money-manage-disclosure">
         <summary class="btn btn-sm">Manage</summary>
         <div class="money-header-actions">
           <button class="btn btn-sm" id="notificationBellBtn" data-action="openReminderListModal" aria-label="Upcoming Reminders" title="Upcoming Reminders" style="position:relative; display:none;">
@@ -42,29 +43,25 @@
           <button class="btn btn-sm" data-action="openTransferModal" title="Share or move profile">↔️ Transfer</button>
           <button class="btn btn-sm" id="moneyBackupButton" type="button">Cloud Backup</button>
           <button class="btn btn-sm" data-action="openSettingsModal">⚙ Settings</button>
+          <div class="remake-calculators" aria-label="Optional calculators">
+            <span>Calculators</span>
+            <button class="btn btn-sm" data-action="switchTab" data-tab="paycheck">Paycheck estimator</button>
+            <button class="btn btn-sm" data-action="switchTab" data-tab="apy">Savings interest</button>
+          </div>
           <input type="file" id="jsonInput" accept=".json" style="display:none">
         </div>
       </details>
     </header>
   
     <nav class="nav-tabs" id="tabStrip" aria-label="Money Tracker sections">
-      <button class="tab-btn active" data-tab="dashboard" aria-current="page">Dashboard</button>
+      <button class="tab-btn active" data-tab="dashboard" aria-current="page">Today</button>
+      <button class="tab-btn" data-tab="checking">Accounts</button>
       <button class="tab-btn" data-tab="calendar">Calendar</button>
-      <button class="tab-btn" data-tab="checking">Checking</button>
-      <button class="tab-btn" data-tab="savings">Savings</button>
-      <button class="tab-btn" data-tab="forecaster">Forecaster</button>
-      <details open class="money-header-disclosure money-tools-disclosure">
-        <summary class="tab-btn money-tools-trigger">Tools</summary>
-        <div class="money-tool-links">
-          <button class="tab-btn" data-tab="paycheck">Paycheck Calc</button>
-          <button class="tab-btn" data-tab="networth">Net Worth</button>
-          <button class="tab-btn" data-tab="debts">Debt Payoff</button>
-          <button class="tab-btn" data-tab="apy">APY Simulator</button>
-        </div>
-      </details>
+      <button class="tab-btn" data-tab="forecaster">Plan</button>
     </nav>
   </div>
 
+  <nav id="accountStrip" aria-label="Account views" hidden></nav>
   <main id="mainContent">
     <!-- Content will be injected by app.js based on the active tab -->
   </main>
@@ -79,11 +76,11 @@
   <script src="payoff-forecast.js?v=20261214-20"></script>
   <script src="snowball.js?v=20261214-25"></script>
   <script src="debt-links.js?v=20261214-24"></script>
-  <script src="forecaster-ui.js?v=20261214-25"></script>
+  <script src="forecaster-ui.js?v=remake-1"></script>
   <script src="credit-cards.js?v=20261214-23"></script>
-  <script src="app.js?v=20261214-25"></script>
-  <script src="cloud-backup.js?v=20261213-2"></script>
-  <script src="overlay-back.js?v=20261214-17"></script>
+  <script src="app.js?v=remake-1"></script>
+  <script src="cloud-backup.js?v=remake-1"></script>
+  <script src="overlay-back.js?v=remake-1"></script>
 </body>
 
 </html>

@@ -37,7 +37,7 @@ assert.equal(E.group(E.simulate({...opts,openingCents:20000,events:extended}),'y
   await car.check();
   await selectDate(dates.next);
   assert.match(await day(),/With selected scenarios: \$360\.00 lowest[\s\S]*Current forecast low: \$460\.00/);
-  await planner.getByText('Forecast settings & starting balances',{exact:true}).click();
+  await planner.getByText('Plan settings & assumptions',{exact:true}).click();
   await master.uncheck();
   assert.match(await day(),/Forecast without debt: \$850\.00 lowest/);
   assert.match(await planner.locator('.mp-outlook').innerText(),/pending payments are unchanged/);

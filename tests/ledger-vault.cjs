@@ -9,7 +9,7 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url);
-  await page.getByRole('button',{name:'Checking',exact:true}).first().waitFor();
+  await page.getByRole('button',{name:'Accounts',exact:true}).first().waitFor();
   const results=await page.evaluate(()=>{
    const s=structuredClone(INITIAL_EMPTY_STATE);
    s.accounts.CHECKING.verifiedBalance=100;
@@ -35,7 +35,8 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
   });
   assert.deepEqual(results,{calculated:88,reordered:88,dates:['bank-1','bank-2'],rawOrder:['bank-2','bank-1'],zero:0,legacy:[90,20]});
   assert.match(await page.locator('#checkingStats').innerText(),/\$90\.00/);
-  await page.locator('#tabStrip [data-tab=savings]').click();
+  await page.locator('#tabStrip [data-tab=checking]').click();
+  await page.locator('#accountStrip [data-tab=savings]').click();
   await page.locator('[data-action=openVaultTransferModal][data-vault-id=vault-special]').click();
   await page.locator('#transferAmount').fill('25');
   await page.getByRole('button',{name:'Confirm',exact:true}).click();

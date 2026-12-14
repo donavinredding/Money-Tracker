@@ -1,5 +1,11 @@
 'use strict';
 (() => {
+  if (document.documentElement.hasAttribute('data-remake-preview')) {
+    document.getElementById('moneyBackupButton')?.addEventListener('click', () => {
+      app.showToast('Cloud Backup stays on the live site during this preview. Use a test copy for imports here.');
+    });
+    return;
+  }
   const endpoint='https://gxlpmwepweujpbumyqvb.supabase.co';
   const publishable='sb_publishable_Ny4VgNfv2_89RrMc6SN-7Q_woFk9ADa';
   const table='/rest/v1/money_tracker_backups';

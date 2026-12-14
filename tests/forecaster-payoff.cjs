@@ -63,7 +63,7 @@ console.log('Payoff engine: two loans, partial finals, capped extras, no payment
   assert.equal(await page.evaluate(()=>app.state.transactions[0].amount),-300);
   assert.equal(await page.evaluate(()=>app.state.transactions.length),1);
   assert.equal(await page.evaluate(()=>app.state.planningScenarios?.length||0),0);
-  await planner.getByText('Forecast settings & starting balances',{exact:true}).click();
+  await planner.getByText('Plan settings & assumptions',{exact:true}).click();
   await planner.getByRole('checkbox',{name:'Include debt payments'}).uncheck();
   assert.equal(await planner.locator('svg [data-payoff-mark]').count(),0);
   await planner.getByRole('checkbox',{name:'Include debt payments'}).check();

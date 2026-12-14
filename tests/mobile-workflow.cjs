@@ -13,44 +13,35 @@ const assert = require('node:assert/strict');
       await page.waitForFunction(() => typeof app !== 'undefined' && app._eventsBound);
       const header = page.locator('.sticky-header');
       const manage = header.locator('.money-manage-disclosure summary');
-      const tools = header.locator('.money-tools-trigger');
       const backup = header.locator('#moneyBackupButton');
       const tab = name => page.locator(`#tabStrip button[data-tab="${name}"]`);
-      const mobile = width <= 768;
-      for (const name of ['dashboard', 'calendar', 'checking', 'savings', 'forecaster']) {
+      for (const name of ['dashboard', 'calendar', 'checking', 'forecaster']) {
         assert.ok(await tab(name).isVisible(), name + ' core tab is missing');
         const box = await tab(name).boundingBox();
         assert.ok(box.x >= 0 && box.x + box.width <= width, name + ' tab is clipped');
       }
-      if (mobile) {
-        assert.ok((await header.boundingBox()).height <= 98, 'mobile header is not compact');
-        assert.ok(!(await tab('networth').isVisible()), 'Net Worth stays behind Tools');
-        assert.ok(!(await backup.isVisible()), 'Backup stays behind Manage');
-        await manage.focus();
-        await page.keyboard.press('Enter');
-        assert.ok(await backup.isVisible(), 'Manage opens by keyboard');
-        await backup.focus();
-        await page.keyboard.press('Escape');
-        assert.ok(!(await backup.isVisible()), 'Escape dismisses Manage');
-        assert.ok(await manage.evaluate(el => document.activeElement === el));
-        await manage.click();
-        await backup.click();
-        assert.ok(!(await backup.isVisible()), 'Manage closes after activating Cloud Backup');
-        const backupDialog = page.locator('.money-backup-dialog[open]');
-        await backupDialog.waitFor();
-        await backupDialog.getByRole('button', { name: 'Close', exact: true }).click();
-      } else {
-        assert.ok(!(await tools.isVisible()));
-        assert.ok(await tab('networth').isVisible(), 'desktop keeps direct tool tabs');
-        assert.ok(await backup.isVisible(), 'desktop keeps direct Backup');
-      }
-      for (const name of ['paycheck', 'networth', 'debts', 'apy']) {
-        if (mobile) await tools.click();
-        await tab(name).click();
-        assert.equal(await tab(name).getAttribute('aria-current'), 'page');
-        if (mobile) {
-          assert.ok(!(await tab(name).isVisible()), 'Tools closes after navigation');
-          assert.ok(await tools.evaluate(el => el.classList.contains('active')));
+      assert.ok((await header.boundingBox()).height <= 115, 'header is compact');
+      assert.ok(!(await backup.isVisible()), 'Backup stays behind Manage');
+      await manage.focus();
+      await page.keyboard.press('Enter');
+      assert.ok(await backup.isVisible(), 'Manage opens by keyboard');
+      await backup.focus();
+      await page.keyboard.press('Escape');
+      assert.ok(!(await backup.isVisible()), 'Escape dismisses Manage');
+      assert.ok(await manage.evaluate(el => document.activeElement === el));
+      await manage.click();
+      await backup.click();
+      await page.getByText(/Cloud Backup stays on the live site/).waitFor();
+      for (const name of ['paycheck', 'networth', 'debts', 'apy', 'savings']) {
+        if (['paycheck','apy'].includes(name)) {
+          await manage.click();
+          await header.locator('[data-tab='+name+']').click();
+          assert.ok(!await backup.isVisible());
+        } else {
+          await tab('checking').click();
+          const subtab=page.locator('#accountStrip [data-tab='+name+']');
+          await subtab.click();
+          assert.equal(await subtab.getAttribute('aria-current'),'page');
         }
         for (const card of await page.locator('#mainContent .card').all()) {
           const box = await card.boundingBox();
@@ -67,6 +58,7 @@ const assert = require('node:assert/strict');
         app.recalculateBalances();
       });
       await tab('checking').click();
+      await page.locator('#checkingHistory summary').click();
       const year = await page.locator('[data-chart-range="year"]').boundingBox();
       assert.ok(year.x + year.width <= width);
       const posted = page.locator('tr[data-tx-row=posted-tx]');
