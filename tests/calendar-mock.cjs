@@ -83,7 +83,9 @@ const pendingItems = [
         const dot=await chart.locator('.calendar-chart-dot:visible').boundingBox();
         assert.ok(pop.x >= plot.x && pop.x+pop.width <= plot.x+plot.width+1,'popup stays in the chart width');
         assert.ok(dot.x >= pop.x-4 && dot.x <= pop.x+pop.width+4,'popup stays near the selected dot horizontally');
-        assert.ok(Math.min(Math.abs(dot.y-(pop.y+pop.height)),Math.abs(pop.y-(dot.y+dot.height)))<=14,'popup stays near the selected dot vertically');
+        const edgeGap=await detail.getAttribute('data-side')==='above' ? dot.y+dot.height/2-(pop.y+pop.height) : pop.y-(dot.y+dot.height/2);
+        assert.ok(edgeGap>=17&&edgeGap<=19,'popup leaves 18px between its edge and the selected dot center');
+        assert.ok(pop.width<=151&&pop.height<54,'popup remains compact');
       };
       const tapDate=async(day, y)=>{
         const position=await chart.evaluate((svg,{day,y})=>{
@@ -95,6 +97,8 @@ const pendingItems = [
       };
       await tapDate(10,110);
       assert.match(await detail.innerText(),/Dec 10.*Posted net\s+-\$150\.00/s);
+      assert.equal(await detail.getAttribute('data-side'),'above');
+      await assertAttached();
       await tapDate(18,13);
       assert.match(await detail.innerText(),/Dec 18.*Expected net\s+\+\$1,640\.00/s);
       assert.equal(await chart.locator('.calendar-chart-dot.expected').isVisible(),true);
