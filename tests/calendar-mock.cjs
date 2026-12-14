@@ -63,6 +63,43 @@ const pendingItems = [
       await change('Upcoming'); assert.equal(await rows.count(),4);
       assert.equal(await chart.innerHTML(),snapshot,'filters do not change the whole-month chart');
       assert.match(await strip.innerText(),/\+\$1,640\.00/);
+      if(width<850){
+        const nav=await page.locator('#tabStrip > button:visible').evaluateAll(buttons=>buttons.map(b=>({
+          current:b.getAttribute('aria-current'),
+          label:getComputedStyle(b.querySelector('.remake-mobile-slot')||b).color,
+          icon:getComputedStyle(b.querySelector('svg')).color
+        })));
+        assert.equal(nav.length,5);
+        assert.equal(new Set(nav.filter(n=>!n.current).map(n=>n.label)).size,1);
+        for(const n of nav)assert.equal(n.label,n.icon);
+        assert.notEqual(nav.find(n=>n.current).label,nav.find(n=>!n.current).label);
+      }
+      const detail=page.locator('.calendar-chart-detail');
+      assert.equal(await detail.isVisible(),false);
+      await chart.scrollIntoViewIfNeeded();
+      const tapDate=async(day, y)=>{
+        const position=await chart.evaluate((svg,{day,y})=>{
+          const p=new DOMPoint(60+day*291/31,y).matrixTransform(svg.getScreenCTM());
+          return [p.x,p.y];
+        },{day,y});
+        if(width<850)await page.touchscreen.tap(...position);
+        else await page.mouse.click(...position);
+      };
+      await tapDate(10,110);
+      assert.match(await detail.innerText(),/Dec 10, 2026.*Posted net -\$150\.00/s);
+      await tapDate(18,13);
+      assert.match(await detail.innerText(),/Dec 18, 2026.*Expected net \+\$1,640\.00/s);
+      assert.equal(await chart.locator('.calendar-chart-dot.expected').isVisible(),true);
+      await chart.focus();await page.keyboard.press('ArrowLeft');
+      assert.match(await detail.innerText(),/Dec 17, 2026/);
+      await page.keyboard.press('Home');
+      assert.match(await detail.innerText(),/Dec 1, 2026.*Posted net \$0\.00/s);
+      await page.keyboard.press('End');
+      assert.match(await detail.innerText(),/Dec 31, 2026/);
+      await page.getByRole('button',{name:'View day details for Dec 31, 2026'}).click();
+      await page.getByRole('heading',{name:'Details for Dec 31, 2026'}).waitFor();
+      await page.goBack();
+      await page.locator('#dayDrawer.active').waitFor({state:'hidden'});
       await page.locator('[data-calendar-date="2026-12-14"]').click();
       await page.getByRole('heading',{name:'Details for Dec 14, 2026'}).waitFor();
       assert.equal(await page.locator('#dayDrawer').getByText('Paycheck',{exact:true}).count(),2,'matched estimate removed, different account retained');

@@ -249,3 +249,21 @@
   .desktop-transaction-footer .btn { min-height:42px; }
   .desktop-calendar-layout > :is(.desktop-calendar-totals,.calendar-agenda) { margin-top:.55rem; }
 }
+
+/* Calendar date inspection and a single inactive color across the phone rail. */
+.calendar-cash-chart { cursor:crosshair; }
+.calendar-cash-chart:focus-visible { outline:2px solid var(--accent-primary);outline-offset:2px;border-radius:6px; }
+.calendar-chart-cursor { stroke:#ecf4ff;stroke-dasharray:3 3;opacity:.68;pointer-events:none; }
+.calendar-chart-dot { stroke:#102331;stroke-width:1.5;pointer-events:none; }
+.calendar-chart-dot.posted { fill:var(--accent-primary); }
+.calendar-chart-dot.expected { fill:#d3bdfd; }
+.calendar-chart-hint { color:var(--text-muted);font-size:.75rem;margin:.42rem 0 0; }
+.calendar-chart-detail { display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;border-top:1px solid var(--border-subtle);padding-top:.45rem;margin-top:.5rem; }
+.calendar-chart-detail[hidden],.calendar-chart-detail span[hidden] { display:none; }
+.calendar-chart-detail :is(strong,span) { display:block;font-size:.82rem; }
+.calendar-chart-detail .btn { min-height:40px; }
+@media(max-width:849px){
+  #tabStrip > .tab-btn { --rail-tab-color:var(--text-muted);transition:background-color .15s; }
+  #tabStrip > .tab-btn[aria-current="page"] { --rail-tab-color:var(--accent-primary); }
+  #tabStrip > .tab-btn[data-tab], #tabStrip > .tab-btn > :is(.remake-mobile-slot,.mobile-tab-logo) { color:var(--rail-tab-color); }
+}

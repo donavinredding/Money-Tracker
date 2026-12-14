@@ -284,13 +284,14 @@ const TrackerRemake = (() => {
     return {actual,expected,total,past,postedUntil};
   }
 
-  function calendarChart(parent, model, days, prefix) {
+  function calendarChart(parent, model, days, prefix, onOpenDay) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
     const add = (tag,attrs,text) => {
       const item = document.createElementNS(svg.namespaceURI,tag);
       for (const [key,val] of Object.entries(attrs)) item.setAttribute(key,val);
       if (text != null) item.textContent=text;
       svg.append(item);
+      return item;
     };
     const w=360,h=156,l=60,r=9,t=12,b=27;
     const values=[...model.actual,...model.expected].map(point=>point[1]/100);
@@ -299,8 +300,12 @@ const TrackerRemake = (() => {
     const x=i=>l+i*(w-l-r)/days, y=v=>t+(ceiling-v)*(h-t-b)/(ceiling-floor);
     svg.setAttribute('viewBox','0 0 '+w+' '+h);
     svg.setAttribute('class','remake-chart calendar-cash-chart');
-    svg.setAttribute('role','img');
-    svg.setAttribute('aria-label',(model.past?'Posted cash flow':'Posted and expected cash flow')+' · Month-end net '+money(model.total/100));
+    svg.setAttribute('role','slider');
+    svg.setAttribute('tabindex','0');
+    svg.setAttribute('aria-label','Inspect cumulative cash flow by date');
+    svg.setAttribute('aria-describedby','calendar-chart-hint');
+    svg.setAttribute('aria-valuemin','1');
+    svg.setAttribute('aria-valuemax',String(days));
     const compact=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:1});
     for (const axis of [...new Set([floor,0,ceiling])]) {
       const pos=y(axis);
@@ -321,10 +326,72 @@ const TrackerRemake = (() => {
       const date = prefix+'-'+String(d).padStart(2,'0');
       add('text',{x:x(i),y:h-9,'text-anchor':anchor},moneyDateLabel(date).split(',')[0]);
     }
+    // Use chart-space coordinates so taps snap to the same day at any size.
+    const cursor=add('line',{y1:t,y2:h-b,class:'calendar-chart-cursor','aria-hidden':'true'});
+    const dotAttrs={r:4.5,'aria-hidden':'true'};
+    const postedDot=add('circle',{...dotAttrs,class:'calendar-chart-dot posted'});
+    const expectedDot=add('circle',{...dotAttrs,class:'calendar-chart-dot expected'});
+    const cursorParts=[cursor,postedDot,expectedDot];
+    const showPart=(node,on)=>node.style.display=on?'':'none';
+    cursorParts.forEach(node=>showPart(node,false));
     parent.append(svg);
     const legend=el('div',null,parent,'calendar-cash-legend');
     el('span','Posted',legend,'calendar-key-posted');
     if(!model.past)el('span','Expected',legend,'calendar-key-expected');
+    const hint=el('p','Tap or click the chart to see a day’s cash flow. Use arrow keys when focused.',parent,'calendar-chart-hint');
+    hint.id='calendar-chart-hint';
+    const detail=el('div',null,parent,'calendar-chart-detail');
+    detail.hidden=true;
+    const results=el('div',null,detail);
+    results.setAttribute('aria-live','polite');
+    const dateNode=el('strong',null,results,'calendar-chart-date');
+    const postedNode=el('span',null,results);
+    const expectedNode=el('span',null,results);
+    const dayButton=btn(detail,'View day',()=>onOpenDay(dateFor(selected)));
+    const dateFor=day=>prefix+'-'+String(day).padStart(2,'0');
+    const postedByDay=new Map(model.actual), expectedByDay=new Map(model.expected);
+    const fmt=cents=>(cents>0?'+':'')+money(cents/100);
+    let selected=Math.max(1,model.postedUntil);
+    function selectDay(day, reveal) {
+      selected=Math.min(days,Math.max(1,day));
+      const iso=dateFor(selected), date=moneyDateLabel(iso), pos=x(selected);
+      const posted=postedByDay.get(selected), expected=expectedByDay.get(selected);
+      const postedText=posted==null?'':'Posted net '+fmt(posted);
+      const expectedText=expected==null?'':'Expected net '+fmt(expected);
+      svg.setAttribute('aria-valuenow',String(selected));
+      svg.setAttribute('aria-valuetext',[date,postedText,expectedText].filter(Boolean).join('. '));
+      if(!reveal)return;
+      detail.hidden=false;
+      dateNode.textContent=date;
+      postedNode.textContent=postedText;postedNode.hidden=!postedText;
+      expectedNode.textContent=expectedText;expectedNode.hidden=!expectedText;
+      dayButton.setAttribute('aria-label','View day details for '+date);
+      cursor.setAttribute('x1',pos);cursor.setAttribute('x2',pos);
+      showPart(cursor,true);
+      for(const [node,value] of [[postedDot,posted],[expectedDot,expected]]) {
+        showPart(node,value!=null);
+        if(value!=null){node.setAttribute('cx',pos);node.setAttribute('cy',y(value/100));}
+      }
+    }
+    selectDay(selected,false);
+    svg.addEventListener('click',event=>{
+      const matrix=svg.getScreenCTM();if(!matrix)return;
+      const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+      if(point.x<l-5||point.x>w-r+5||point.y<t-8||point.y>h-b+8)return;
+      selectDay(Math.round((point.x-l)*days/(w-l-r)),true);
+    });
+    svg.addEventListener('keydown',event=>{
+      let day;
+      switch(event.key){
+        case 'ArrowLeft': case 'ArrowDown': day=selected-1;break;
+        case 'ArrowRight': case 'ArrowUp': day=selected+1;break;
+        case 'Home': day=1;break;
+        case 'End': day=days;break;
+        case 'Enter': case ' ': day=selected;break;
+        default:return;
+      }
+      event.preventDefault();selectDay(day,true);
+    });
   }
 
   function calendar(app, dayMap, classify){
@@ -342,7 +409,7 @@ const TrackerRemake = (() => {
     const chartCard=el('div',null,cash,'calendar-cash-card');
     el('h2','Cumulative net cash flow',chartCard);
     el('p','Income minus expenses · Transfers excluded',chartCard,'calendar-cash-caption');
-    calendarChart(chartCard,model,days,prefix);
+    calendarChart(chartCard,model,days,prefix,date=>app.openDayDrawer(date));
     const activity=el('section',null,host,'desktop-calendar-activity');
     const header=el('div',null,activity,'remake-row calendar-activity-head');
     el('h2','Transactions',header);
