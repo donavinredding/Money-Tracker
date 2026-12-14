@@ -169,6 +169,14 @@
     align-self:stretch;
     display:grid;
     place-items:center;
+    place-content:center;
+    gap:.25rem;
     text-align:center;
+  }
+  .payday-plan .today-amount-caption {
+    font-size:.75rem;
+    line-height:1.2;
+    font-weight:550;
+    color:var(--text-muted);
   }
 }

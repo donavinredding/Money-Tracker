@@ -18,16 +18,19 @@ for(const width of [320,390,1321]){
   app.restoreProfileCopy(p,'Zero buffer test');
  });
  const shown=width<850?page.locator('.today-room'):page.locator('.payday-plan-result');
- assert.equal((await shown.innerText()).trim(),'-$55.11');
+ assert.equal((await shown.locator('strong').innerText()).trim(),'-$55.11');
+ assert.match(await shown.innerText(),/Lowest projected balance/);
+ assert.doesNotMatch(await shown.innerText(),/short of your buffer/i);
  if(width<850){
    const assertFits=async()=>assert.ok(await shown.locator('strong').evaluate(n=>{const r=document.createRange();r.selectNodeContents(n);return r.getClientRects().length===1&&r.getBoundingClientRect().right<=n.getBoundingClientRect().right+1;}),'amount fits on one line');
    assert.ok(await shown.locator('strong').evaluate(n=>parseFloat(getComputedStyle(n).fontSize)>innerWidth*.1),'larger headline amount');
    await assertFits();
    const centered=await shown.evaluate(n=>{
      const panel=n.getBoundingClientRect(), amount=n.querySelector('strong').getBoundingClientRect();
-     const neighbor=n.nextElementSibling.getBoundingClientRect();
+     const label=n.querySelector('.today-amount-caption').getBoundingClientRect();
      return Math.abs(amount.x+amount.width/2-panel.x-panel.width/2)<2&&
-       Math.abs(amount.y+amount.height/2-neighbor.y-neighbor.height/2)<2;
+       Math.abs((amount.top+label.bottom)/2-panel.y-panel.height/2)<2&&
+       label.top>=amount.bottom;
    });
    assert.ok(centered,'standalone amount centered horizontally and vertically in its column');
    await page.evaluate(()=>{app.state.accounts.CHECKING.verifiedBalance=12543.21;app.renderPaydayPlan();});
@@ -42,7 +45,9 @@ for(const width of [320,390,1321]){
  assert.match(await shown.innerText(),/\$155\.11/);
  await page.locator('#paydayBuffer').fill('0');
  await page.getByRole('button',{name:'Save buffer',exact:true}).click();
- assert.equal((await shown.innerText()).trim(),'-$55.11');
+ assert.equal((await shown.locator('strong').innerText()).trim(),'-$55.11');
+ assert.match(await shown.innerText(),/Lowest projected balance/);
+ assert.doesNotMatch(await shown.innerText(),/short of your buffer/i);
  await page.evaluate(()=>{app.state.accounts.CHECKING.verifiedBalance=25;app.renderPaydayPlan();});
  assert.match(await shown.innerText(),/\$25\.00/);
  assert.match(await shown.innerText(),/safe to spend/i);

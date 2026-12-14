@@ -2327,6 +2327,7 @@ class MoneyTrackerApp {
           <div class="today-room" role="status"${unbufferedShortfall ? ' aria-label="Projected low"' : ''}>
             ${unbufferedShortfall ? '' : `<h2>${mobileTitle}</h2>`}
             ${plan.hasStartingBalance ? `<strong class="payday-${tone}" data-amount-width="${amountWidth}">${shownAmount}</strong>` : '<p>Import Checking or set a starting balance.</p>'}
+            ${unbufferedShortfall ? '<p class="today-amount-caption">Lowest projected balance</p>' : ''}
           </div>
           <div class="today-next">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>
@@ -2346,7 +2347,7 @@ class MoneyTrackerApp {
         <p class="payday-plan-label">${heading}</p>
         <div class="payday-plan-result" role="status">
           ${plan.hasStartingBalance ? `<strong class="mono payday-${tone}">${shownAmount}</strong>
-            ${unbufferedShortfall ? '' : `<span>${plan.roomCents < 0 ? 'short of your buffer' : plan.bufferCents === 0 ? 'safe to spend' : 'room to spend after your buffer'}</span>`}`
+            ${unbufferedShortfall ? '<span>Lowest projected balance</span>' : `<span>${plan.roomCents < 0 ? 'short of your buffer' : plan.bufferCents === 0 ? 'safe to spend' : 'room to spend after your buffer'}</span>`}`
             : '<strong>Starting balance needed</strong><span>Import your Checking CSV or set a starting balance in Checking.</span>'}
         </div>
         <p class="today-desktop-paycheck">${plan.paycheck
