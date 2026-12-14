@@ -1897,28 +1897,37 @@ class MoneyTrackerApp {
   tplCalendar() {
     return `
     <section class="view-container active">
-      <div id="calendarMonthSummary" style="margin-bottom:1rem;"></div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
-        <div style="display:flex; gap:0.5rem; align-items:center;">
-          <button class="btn btn-sm" data-action="changeMonth" data-offset="-1">← Prev</button>
-          <h2 id="calendarMonthTitle" style="font-size:1.2rem; font-weight:700;"></h2>
-          <button class="btn btn-sm" data-action="changeMonth" data-offset="1">Next →</button>
-        </div>
-        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-          <button class="btn btn-sm" data-action="openManageRecurringModal">🔄 Manage Recurring</button>
-          <button class="btn btn-sm btn-primary" data-action="openRecurringModal">+ Add Recurring</button>
+      <div class="calendar-toolbar">
+        <nav class="calendar-month-nav" aria-label="Calendar month navigation">
+          <button class="btn btn-sm" data-action="changeMonth" data-offset="-1" aria-label="Previous month">‹</button>
+          <h2 id="calendarMonthTitle" aria-live="polite"></h2>
+          <button class="btn btn-sm" data-action="changeMonth" data-offset="1" aria-label="Next month">›</button>
+        </nav>
+        <div class="calendar-manage">
+          <button class="btn btn-sm" data-action="openManageRecurringModal">Manage recurring</button>
+          <button class="btn btn-sm btn-primary" data-action="openRecurringModal">+ Add recurring</button>
         </div>
       </div>
-      <div class="calendar-desktop-view">
+      <section class="calendar-month-view" aria-labelledby="calendarMonthTitle">
         <div class="calendar-grid">
           <div class="calendar-day-header">Sun</div><div class="calendar-day-header">Mon</div>
           <div class="calendar-day-header">Tue</div><div class="calendar-day-header">Wed</div>
           <div class="calendar-day-header">Thu</div><div class="calendar-day-header">Fri</div>
           <div class="calendar-day-header">Sat</div>
         </div>
-        <div class="calendar-grid" id="calendarGrid" style="margin-top:6px;"></div>
-      </div>
-      <div class="calendar-mobile-view" id="calendarMobileList"></div>
+        <div class="calendar-grid" id="calendarGrid"></div>
+        <p class="calendar-month-key">
+          <span><i class="calendar-symbol income" aria-hidden="true"></i>Income</span>
+          <span><i class="calendar-symbol expense" aria-hidden="true"></i>Expense</span>
+          <span><i class="calendar-symbol transfer" aria-hidden="true"></i>Transfer</span>
+          <span><i class="calendar-symbol other" aria-hidden="true"></i>Other</span>
+        </p>
+      </section>
+      <div id="calendarMonthSummary"></div>
+      <details class="calendar-agenda">
+        <summary>List of transactions by day</summary>
+        <div class="calendar-mobile-view" id="calendarMobileList"></div>
+      </details>
       <div class="card" style="margin-top:1.25rem;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
           <h3 style="font-size:1rem; font-weight:600;">Cumulative Net Cash Flow</h3>
@@ -2872,11 +2881,17 @@ class MoneyTrackerApp {
       const gridFrag = document.createDocumentFragment();
       const mobileFrag = document.createDocumentFragment();
 
-      for (let i = 0; i < firstDay; i++) {
-        const ec = document.createElement('div');
-        ec.className = 'calendar-cell other-month';
-        gridFrag.appendChild(ec);
-      }
+      const localNow = new Date();
+      const todayStr = [localNow.getFullYear(), String(localNow.getMonth() + 1).padStart(2, '0'), String(localNow.getDate()).padStart(2, '0')].join('-');
+      const dateName = new Intl.DateTimeFormat('en-US', {weekday:'long', month:'long', day:'numeric', year:'numeric'});
+      const adjacent = (date) => {
+        const cell = document.createElement('div');
+        cell.className = 'calendar-cell other-month';
+        cell.setAttribute('aria-hidden','true');
+        cell.textContent = date.getDate();
+        gridFrag.appendChild(cell);
+      };
+      for (let i = 0; i < firstDay; i++) adjacent(new Date(year, month, 1-firstDay+i));
 
       let totalIncome = 0, totalExpense = 0, totalTransfer = 0, hasActivity = false;
 
@@ -2897,36 +2912,45 @@ class MoneyTrackerApp {
         totalExpense += dExpense;
         totalTransfer += dTransfer;
 
-        const todayStr = new Date().toISOString().split('T')[0];
         const isToday = dateStr === todayStr;
-
-        const cell = document.createElement('div');
-        cell.className = 'calendar-cell';
-        if (isToday) {
-          cell.style.border = '2px solid var(--accent-primary)';
-          cell.style.boxShadow = '0 0 12px rgba(0, 229, 255, 0.2)';
-          cell.style.background = 'rgba(0,229,255,0.03)';
-        }
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'calendar-cell' + (isToday ? ' today' : '');
+        cell.dataset.calendarDate = dateStr;
+        if (isToday) cell.setAttribute('aria-current', 'date');
+        cell.setAttribute('aria-label', dateName.format(new Date(year,month,d))+' · '+(dayTxs.length ? dayTxs.length+' transaction'+(dayTxs.length===1?'':'s') : 'No transactions'));
         cell.addEventListener('click', () => this.openDayDrawer(dateStr));
 
-        const num = document.createElement('div');
-        num.style.fontWeight = '700';
-        num.style.fontSize = '0.85rem';
-        if (isToday) num.style.color = 'var(--accent-primary)';
-        num.innerText = d;
+        const num = document.createElement('span');
+        num.className = 'calendar-date-number';
+        num.textContent = d;
         cell.appendChild(num);
 
         if (dayTxs.length > 0) {
           hasActivity = true;
 
-          const info = document.createElement('div');
+          const marks = document.createElement('span');
+          marks.className = 'calendar-cell-marks';
+          marks.setAttribute('aria-hidden','true');
+          const categories = new Set(dayTxs.map(classify));
+          for (const kind of ['income','expense','transfer','other']) {
+            if (!categories.has(kind)) continue;
+            const mark = document.createElement('i');
+            mark.className = 'calendar-symbol '+kind;
+            marks.appendChild(mark);
+          }
+          cell.appendChild(marks);
+
+          const info = document.createElement('span');
+          info.className = 'calendar-cell-detail';
+          info.setAttribute('aria-hidden','true');
           info.style.display = 'flex';
           info.style.flexDirection = 'column';
           info.style.gap = '1px';
           info.style.alignItems = 'flex-start';
           info.style.marginTop = '3px';
 
-          const badge = document.createElement('div');
+          const badge = document.createElement('span');
           badge.className = 'badge badge-vault';
           badge.style.fontSize = '0.55rem';
           badge.style.marginBottom = '2px';
@@ -2934,7 +2958,7 @@ class MoneyTrackerApp {
           info.appendChild(badge);
 
           if (dIncome > 0) {
-            const l = document.createElement('div');
+            const l = document.createElement('span');
             l.style.fontSize = '0.68rem';
             l.style.fontWeight = '600';
             l.style.fontFamily = 'var(--font-mono, monospace)';
@@ -2943,7 +2967,7 @@ class MoneyTrackerApp {
             info.appendChild(l);
           }
           if (dExpense > 0) {
-            const l = document.createElement('div');
+            const l = document.createElement('span');
             l.style.fontSize = '0.68rem';
             l.style.fontWeight = '600';
             l.style.fontFamily = 'var(--font-mono, monospace)';
@@ -2952,7 +2976,7 @@ class MoneyTrackerApp {
             info.appendChild(l);
           }
           if (Math.abs(dTransfer) >= 0.005) {
-            const l = document.createElement('div');
+            const l = document.createElement('span');
             l.style.fontSize = '0.6rem';
             l.style.fontFamily = 'var(--font-mono, monospace)';
             l.style.color = 'var(--text-muted)';
@@ -2967,23 +2991,25 @@ class MoneyTrackerApp {
         gridFrag.appendChild(cell);
 
         if (dayTxs.length > 0) {
-          const mc = document.createElement('div');
+          const mc = document.createElement('button');
+          mc.type = 'button';
           mc.className = 'calendar-mobile-card has-activity';
           mc.addEventListener('click', () => this.openDayDrawer(dateStr));
           mc.innerHTML = `
-          <div style="flex:1;">
-            <div style="font-weight:700;">${mn[month]} ${d}, ${year}</div>
-            <div style="font-size:0.75rem; color:var(--text-muted); margin-bottom:4px;">${dayTxs.length} transaction(s)</div>
-            <div style="display:flex; flex-wrap:wrap; gap:8px; font-size:0.75rem; font-family:var(--font-mono, monospace);">
+          <span style="flex:1;display:block;">
+            <span style="font-weight:700;display:block;">${mn[month]} ${d}, ${year}</span>
+            <span style="display:block; font-size:0.75rem; color:var(--text-muted); margin-bottom:4px;">${dayTxs.length} transaction(s)</span>
+            <span style="display:flex; flex-wrap:wrap; gap:8px; font-size:0.75rem; font-family:var(--font-mono, monospace);">
               ${dIncome > 0 ? `<span style="color:var(--accent-positive); font-weight:600;">+$${dIncome.toFixed(2)}</span>` : ''}
               ${dExpense > 0 ? `<span style="color:var(--accent-negative); font-weight:600;">-$${dExpense.toFixed(2)}</span>` : ''}
               ${Math.abs(dTransfer) >= 0.005 ? `<span style="color:var(--text-muted);">↔ ${dTransfer >= 0 ? '+' : '-'}$${Math.abs(dTransfer).toFixed(2)}</span>` : ''}
-            </div>
-          </div>`;
+            </span>
+          </span>`;
           mobileFrag.appendChild(mc);
         }
       }
 
+      for (let d=1; (firstDay+daysInMonth+d-1)%7!==0; d++) adjacent(new Date(year,month+1,d));
       grid.innerHTML = ''; mobile.innerHTML = '';
       grid.appendChild(gridFrag);
       if (!hasActivity) {

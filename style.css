@@ -499,13 +499,13 @@ tr:hover td {
   pointer-events: none;
 }
 
-.calendar-desktop-view {
+.calendar-month-view {
   display: block;
 }
 
 .calendar-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -747,14 +747,6 @@ tr:hover td {
 
   .view-container {
     padding: 1rem;
-  }
-
-  .calendar-desktop-view {
-    display: none;
-  }
-
-  .calendar-mobile-view {
-    display: flex;
   }
 
   .drawer {
@@ -1206,3 +1198,44 @@ select option {
 .payday-plan dt { min-width: 0; overflow-wrap: anywhere; }
 .payday-plan dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .payday-plan > .btn { justify-self: start; }
+
+/* A real month grid is the primary calendar at every screen size. */
+.calendar-toolbar,.calendar-manage{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+.calendar-toolbar{justify-content:space-between;margin-bottom:.65rem}
+.calendar-month-nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.5rem}
+.calendar-month-nav h2{text-align:center;font-size:1.2rem;line-height:1.15;margin:0}
+.calendar-month-nav button{min-width:44px;min-height:44px;justify-content:center;font-size:1.35rem;line-height:1}
+.calendar-month-view{background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:.5rem}
+.calendar-cell,.calendar-mobile-card{min-width:0;color:inherit;font:inherit;text-align:left}
+.calendar-cell{overflow:hidden}
+.calendar-cell:focus-visible,.calendar-agenda summary:focus-visible{outline:2px solid var(--accent-primary);outline-offset:-2px}
+.calendar-date-number{font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15}
+.calendar-cell.today .calendar-date-number{color:var(--accent-primary)}
+.calendar-cell.other-month{opacity:1;color:var(--text-muted);background:var(--bg-base);border-color:transparent;cursor:default}
+.calendar-cell-marks,.calendar-month-key{display:none}
+#calendarMonthSummary{margin-block:.85rem}
+.calendar-agenda{border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-surface);padding:.65rem}
+.calendar-agenda>summary{cursor:pointer;font-weight:650;padding:.3rem .15rem}
+.calendar-agenda[open] .calendar-mobile-view{display:flex;margin-top:.7rem}
+@media(max-width:768px){
+  .calendar-month-nav{width:100%}
+  .calendar-manage .btn{min-height:42px}
+  .calendar-month-view{border:0;padding:0;background:transparent}
+  .calendar-month-view .calendar-grid{gap:2px}
+  .calendar-day-header{font-size:clamp(.63rem,2.7vw,.74rem);padding:.45rem 0;text-transform:none}
+  .calendar-cell{
+    justify-content:flex-start;min-height:clamp(46px,13vw,66px);
+    padding:.34rem .06rem .18rem;align-items:center;gap:.32rem;
+    background:var(--bg-surface);border-radius:.35rem;font-size:.89rem;
+  }
+  #calendarGrid .calendar-cell-detail{display:none!important}
+  .calendar-cell.today{background:var(--bg-hover);box-shadow:none}
+  .calendar-cell-marks{display:flex;align-items:center;justify-content:center;gap:2px;max-width:100%;min-height:7px}
+  .calendar-symbol{display:inline-block;flex:none;width:6px;height:6px;background:currentColor}
+  .calendar-symbol.income{color:var(--accent-positive);border-radius:50%}
+  .calendar-symbol.expense{color:var(--accent-negative);border-radius:1px}
+  .calendar-symbol.transfer{color:var(--accent-primary);transform:rotate(45deg) scale(.8)}
+  .calendar-symbol.other{color:var(--text-muted);background:transparent;border:1px solid currentColor;border-radius:50%}
+  .calendar-month-key{display:flex;justify-content:center;flex-wrap:wrap;gap:.3rem .85rem;margin:.65rem 0 .1rem;color:var(--text-muted);font-size:.75rem}
+  .calendar-month-key span{display:inline-flex;gap:.35rem;align-items:center}
+}
