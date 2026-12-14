@@ -1405,6 +1405,7 @@ class MoneyTrackerApp {
   }
 
   switchTab(tabId) {
+    if (tabId !== 'calendar' && this.currentDrawerDate) this.closeDrawer();
     this.currentTab = tabId;
     document.querySelectorAll('#tabStrip button[data-tab]').forEach(b => {
       const active = b.dataset.tab === tabId;
