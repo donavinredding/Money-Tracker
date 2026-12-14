@@ -88,3 +88,67 @@
   .remake-today .desktop-spending-card { grid-area:4 / 1 / 5 / 2; }
   .desktop-calendar-layout > .calendar-agenda { display:none; }
 }
+
+/* Match the selected Today view and shared three-icon phone rail. */
+.mobile-tab-logo { display:none; }
+@media (min-width:850px) { .remake-today > .today-heading { grid-column:1/-1; } }
+@media (max-width:849px) {
+  body { padding-bottom:calc(66px + env(safe-area-inset-bottom, 0px)); }
+  #tabStrip { position:fixed; inset:auto 0 0; z-index:100; display:grid;grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; width:100%;padding:.28rem .55rem calc(.28rem + env(safe-area-inset-bottom, 0px));background:var(--bg-surface);border:0;border-top:1px solid var(--border-subtle);box-shadow:0 -8px 18px #0005; }
+  #tabStrip > button { display:none; }
+  #tabStrip > :is([data-tab="dashboard"],[data-tab="calendar"],[data-tab="debts"]) { display:grid;grid-template-rows:24px auto;place-content:center;justify-items:center;gap:.14rem;min-height:54px;padding:.28rem .4rem;font-size:.77rem;line-height:1.2;color:var(--text-muted); }
+  #tabStrip > button.active { color:var(--accent-primary); }
+  #tabStrip > button.active::after { display:none; }
+  .mobile-tab-logo { display:block;width:23px;height:23px; }
+  #tabStrip [data-tab="dashboard"].active .mobile-tab-logo { fill:currentColor; }
+  .today-heading { display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.75rem; }
+  .today-heading .remake-heading { margin-bottom:.05rem;font-size:clamp(1.8rem,8vw,2.5rem); }
+  .today-date { color:var(--text-muted);font-size:.83rem; }
+  .today-quick-links { display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.26rem; }
+  .today-quick-links .btn { min-height:37px; padding-inline:.5rem;font-size:.74rem; }
+  .remake-today.view-container.active { padding:.9rem .75rem 1.15rem; }
+  .remake-today .card { margin-bottom:.55rem; }
+  .remake-today :is(.payday-plan,#upcomingBillsPreview,.desktop-spending-card) { border-color:color-mix(in srgb,var(--accent-primary) 42%,var(--border-subtle)); border-radius:14px;background:color-mix(in srgb,var(--bg-surface) 94%,var(--accent-primary)); }
+  .remake-today .payday-plan { padding:.85rem .8rem .18rem;gap:.4rem;background:linear-gradient(145deg,color-mix(in srgb,var(--bg-surface) 86%,var(--accent-primary)),var(--bg-surface)); }
+  .today-payday-pair { display:grid;grid-template-columns:minmax(0,1.42fr) minmax(0,1fr);gap:.62rem;align-items:start; }
+  .today-room h2 { font-size:.94rem;line-height:1.2; }
+  .today-room > strong { display:block;font-size:clamp(1.8rem,8.4vw,3.4rem);letter-spacing:-.058em;line-height:1.16; overflow-wrap:anywhere; }
+  .payday-plan .today-room .payday-available { color:var(--accent-primary); }
+  .today-next { display:grid;gap:.12rem;border-inline-start:1px solid var(--border-subtle);padding-inline-start:.65rem;line-height:1.18; }
+  .today-next svg { width:22px;height:22px;color:var(--accent-primary); }
+  .today-next span,.today-next small { font-size:.74rem;color:var(--text-muted); }
+  .today-next b { font-size:.89rem; }
+  .today-next strong { font-size:clamp(1rem,4.6vw,1.45rem);letter-spacing:-.025em;color:var(--accent-positive); }
+  .remake-today .payday-plan > :is(.payday-plan-label,.payday-plan-result,.today-desktop-paycheck,.btn) { display:none; }
+  .remake-today #paydayDetails > summary { padding:.55rem 0;min-height:38px;color:var(--text-main);font-size:.82rem;font-weight:660; }
+  .remake-today #paydayDetails > p { margin:.5rem 0;font-size:.76rem; }
+  .remake-today #paydayDetails > .payday-plan-head { padding-block:.55rem; }
+  .remake-today #paydayDetails .payday-buffer { padding-bottom:.55rem; }
+  .today-charge-list { padding:0;list-style:none;margin:.45rem 0; }
+  .today-charge-list li { display:flex;justify-content:space-between;gap:.4rem;padding:.3rem 0;border-bottom:1px solid var(--border-subtle);font-size:.8rem; }
+  .today-charge-list small { display:block;font-size:.7rem; }
+  .remake-today #upcomingBillsPreview { padding:.65rem .8rem; }
+  .remake-today #upcomingBillsPreview > .remake-row { flex-wrap:nowrap;gap:.35rem; }
+  .remake-today #upcomingBillsPreview h2 { font-size:1.05rem; }
+  .remake-today #upcomingBillsPreview select { width:auto;min-height:35px;font-size:.76rem; }
+  .remake-today #upcomingBillsPreview .remake-list-row { padding:.42rem 0; }
+  .remake-today #upcomingBillsPreview .remake-list-row:last-child { border-bottom:0; }
+  .remake-today #upcomingBillsPreview .remake-list-row > div { padding-left:.86rem;position:relative; }
+  .remake-today #upcomingBillsPreview .remake-list-row > div::before { content:'';width:.48rem;height:.48rem;position:absolute;left:0;top:.32rem;border-radius:2px;background:var(--accent-pending); }
+  .remake-today .desktop-spending-card { padding:.7rem .8rem .55rem; }
+  .remake-today .desktop-spending-card > div:first-child { gap:.25rem!important;margin-bottom:.35rem!important; }
+  #dashSpendingRange { min-width:0!important;font-size:.75rem;min-height:34px; }
+  .remake-today .money-donut-layout { grid-template-columns:minmax(0,42%) minmax(0,1fr);gap:.35rem; }
+  #dashCategoryLegend { grid-template-columns:minmax(0,1fr)!important;gap:.08rem!important; }
+  #dashCategoryLegend .legend-item { padding:.18rem .08rem;gap:.26rem;background:transparent;border:0;font-size:.73rem;min-width:0; }
+  #dashCategoryLegend .remake-legend-name { white-space:normal!important;overflow:visible!important;overflow-wrap:anywhere; }
+  #dashCategoryLegend .legend-item > span:last-child > span { display:none; }
+  .today-spending-note { margin-top:.3rem;padding-top:.35rem;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:.72rem; }
+  .remake-today .desktop-monthly-card { margin-top:.55rem; }
+  .toast-container { bottom:calc(74px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width:849px) {
+  #tabStrip > button[aria-current="page"] { color:var(--accent-primary); }
+  .today-room > strong { font-size:clamp(1.8rem,9.35vw,3.4rem); }
+  .today-next svg { color:var(--accent-primary); }
+}

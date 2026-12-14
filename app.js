@@ -115,7 +115,7 @@ const DEFAULT_THEME = {
 class MoneyTrackerApp {
   constructor() {
     this.state = this.loadStateSafe();
-    matchMedia('(max-width: 849px)').addEventListener('change', () => this.updateSectionNavigation());
+    matchMedia('(max-width: 849px)').addEventListener('change', () => { this.updateSectionNavigation(); if(this.currentTab === 'dashboard') this.renderPaydayPlan(); });
     this.activeProfile = this._bootstrapActive || 'Default';
     this.theme = this.loadTheme();
     this.currentTab = 'dashboard';
@@ -1437,7 +1437,7 @@ class MoneyTrackerApp {
       else b.removeAttribute('aria-current');
     });
     const strip = document.getElementById('accountStrip');
-    strip.hidden = !compact || !Object.hasOwn(accountViews, tabId);
+    strip.hidden = !compact || !Object.hasOwn(accountViews, tabId) || tabId === 'debts';
     // Preserve focus while switching account views: the buttons stay mounted.
     if (!strip.firstElementChild) {
       for (const [id, label] of Object.entries(accountViews)) {
@@ -1518,7 +1518,14 @@ class MoneyTrackerApp {
   tplDashboard() {
     return `
       <section class="view-container active remake-today">
-        <h1 class="remake-heading"><span class="remake-desktop-slot">Dashboard</span><span class="remake-mobile-slot">Today</span></h1>
+        <div class="today-heading">
+          <div><h1 class="remake-heading"><span class="remake-desktop-slot">Dashboard</span><span class="remake-mobile-slot">Today</span></h1>
+          <p class="today-date remake-mobile-slot">${new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric'}).format(new Date())}</p></div>
+          <div class="today-quick-links remake-mobile-slot">
+            <button class="btn btn-sm" data-action="switchTab" data-tab="checking">Accounts</button>
+            <button class="btn btn-sm" data-action="switchTab" data-tab="forecaster">Forecaster</button>
+          </div>
+        </div>
         <div id="dashHero"></div>
         <section class="card" id="upcomingBillsPreview" aria-label="Upcoming bills"></section>
         <div class="remake-monthly-area">
@@ -1538,6 +1545,7 @@ class MoneyTrackerApp {
               <canvas id="dashCategoryDonut" height="220" style="width:100%; display:block;"></canvas>
               <div id="dashCategoryLegend" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap:0.4rem;"></div>
             </div>
+            <p class="today-spending-note remake-mobile-slot">Posted expenses · Transfers excluded</p>
           </div>
 
           <details class="card remake-report desktop-monthly-card" ${matchMedia('(min-width: 850px)').matches ? 'open' : ''}><summary>Monthly cash flow</summary><section id="moneyMonthly" class="money-monthly"></section></details>
@@ -2288,7 +2296,7 @@ class MoneyTrackerApp {
     const bufferCents = Number.isSafeInteger(this.state.planningBufferCents) && this.state.planningBufferCents >= 0
       ? this.state.planningBufferCents : 10000;
     const { lowCents } = M.simulate({ startDate, endDate, openingCents, bufferCents, events: debits, scenarioEvents: [] });
-    return { ...totals, openingCents, bufferCents, paycheck, endDate, startDate,
+    return { ...totals, debits, openingCents, bufferCents, paycheck, endDate, startDate,
       lastPostedDate: lastPosted?.date ?? null,
       lastImportDate: Number.isFinite(Date.parse(this.state.lastImportDate)) ? this.state.lastImportDate : null,
       hasStartingBalance: !!lastPosted || openingCents !== 0 || !!this.state.accounts?.CHECKING?.baselineSet,
@@ -2310,8 +2318,25 @@ class MoneyTrackerApp {
     const showDetails = !!el.querySelector('#paydayDetails')?.open;
     const heading = tillPay ? 'Before the next expected paycheck' : 'Over the next 7 calendar days';
     const tone = plan.roomCents < 0 ? 'shortfall' : 'available';
+    const smallDate = iso => new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric'}).format(new Date(iso+'T12:00:00'));
+    const compact = matchMedia('(max-width: 849px)').matches;
+    const nextPaycheck = plan.paycheck ? this.state.transactions.find(t=>t.id===plan.paycheck.id) : null;
+    const mobileTitle = !plan.hasStartingBalance ? 'Starting balance needed' : plan.roomCents<0 ? 'Short of your buffer' : tillPay ? 'Safe to spend until payday' : 'Safe to spend · next 7 days';
+    const mobileAmount = money(Math.abs(plan.roomCents));
+    const mobileCharges = plan.debits.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.label.localeCompare(b.label));
     el.innerHTML = `
       <section class="card payday-plan" aria-labelledby="paydayTitle">
+        <div class="today-payday-pair remake-mobile-slot">
+          <div class="today-room" role="status">
+            <h2>${mobileTitle}</h2>
+            ${plan.hasStartingBalance ? `<strong class="payday-${tone}">${mobileAmount}</strong>` : '<p>Import Checking or set a starting balance.</p>'}
+          </div>
+          <div class="today-next">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>
+            <span>Next payday</span>
+            ${plan.paycheck?`<b>${smallDate(plan.paycheck.date)}</b><strong>${money(plan.paycheck.cents)}</strong><small>Estimated</small>`:'<small>Not scheduled</small>'}
+          </div>
+        </div>
         <header class="payday-plan-head">
           <div><h2 id="paydayTitle">Payday Plan</h2><p>Checking only · Through ${date(plan.endDate)}</p></div>
           <div><label for="paydayMode">Plan through</label>
@@ -2327,7 +2352,7 @@ class MoneyTrackerApp {
             <span>${plan.roomCents < 0 ? 'short of your buffer' : 'room to spend after your buffer'}</span>`
             : '<strong>Starting balance needed</strong><span>Import your Checking CSV or set a starting balance in Checking.</span>'}
         </div>
-        <p>${plan.paycheck
+        <p class="today-desktop-paycheck">${plan.paycheck
           ? `Next expected paycheck: <strong>${date(plan.paycheck.date)} · ${money(plan.paycheck.cents)}</strong>. ${plan.paycheck.paycheckScheduledDate ? 'Adjusted estimate.' : 'Estimated, not guaranteed.'}
             ${this.canEditPaycheck(this.state.transactions.find(t => t.id === plan.paycheck.id)) ? `
               <button class="btn btn-sm paycheck-edit-button" data-action="openPaycheckEdit" data-tx-id="${this.escapeHtml(plan.paycheck.id)}">Edit paycheck</button>` : ''}`
@@ -2348,12 +2373,18 @@ class MoneyTrackerApp {
             <div><dt>Pending Checking charges</dt><dd>${money(-plan.pendingCents)}</dd></div>
             <div><dt>Scheduled Checking bills</dt><dd>${money(-plan.billsCents)}</dd></div>
             <div><dt>Scheduled transfers out of Checking</dt><dd>${money(-plan.transferCents)}</dd></div>
-            <div><dt>Your buffer</dt><dd>${money(-plan.bufferCents)}</dd></div>
+            <div><dt>Your buffer</dt><dd>${money(plan.bufferCents===0?0:-plan.bufferCents)}</dd></div>
           </dl>
+          ${compact&&mobileCharges.length?`<ul class="today-charge-list" aria-label="Charges included">${mobileCharges.map(entry=>`<li><span>${this.escapeHtml(entry.label)}<small>${smallDate(entry.date)} · ${entry.source==='pending'?'Pending':'Scheduled'}</small></span><strong>${money(entry.cents)}</strong></li>`).join('')}</ul>`:''}
+          ${compact&&nextPaycheck&&this.canEditPaycheck(nextPaycheck)?`<button class="btn btn-sm" data-action="openPaycheckEdit" data-tx-id="${this.escapeHtml(nextPaycheck.id)}">Edit paycheck</button>`:''}
           <p>Last CSV import (any account): ${plan.lastImportDate ? date(plan.lastImportDate) : 'Not recorded'}. This is a ledger estimate, not a live bank balance. Bills on payday count before the check; future deposits aren’t counted as spending money.</p>
         </details>
         <button class="btn btn-sm" data-action="switchTab" data-tab="calendar">View bills in Calendar</button>
       </section>`;
+    if (compact) {
+      const details=el.querySelector('#paydayDetails');
+      details.append(el.querySelector('.payday-plan-head'),el.querySelector('.payday-buffer'));
+    }
     if (keepBuffer) el.querySelector('#paydayBuffer').focus();
   }
 
@@ -4364,12 +4395,19 @@ class MoneyTrackerApp {
     });
 
     const legend = document.getElementById('dashCategoryLegend');
+    canvas.setAttribute('role','img');
+    canvas.setAttribute('aria-label','Spending by category, '+moneyUSD.format(grand)+' total');
+    const height=matchMedia('(max-width: 849px)').matches?Math.min(166,Math.max(124,rect.width)):220;
+    const radius=Math.min(78,Math.min(height,rect.width)/2-9);
 
     if (grand === 0) {
       const ctx = canvas.getContext('2d');
-      ctx.clearRect(0, 0, rect.width, 220);
+      canvas.style.height=height+'px';
+      canvas.width=Math.round(rect.width*window.devicePixelRatio);canvas.height=Math.round(height*window.devicePixelRatio);
+      ctx.scale(window.devicePixelRatio,window.devicePixelRatio);
+      ctx.clearRect(0,0,rect.width,height);
       ctx.fillStyle = '#8a8f9e'; ctx.font = '12px Inter'; ctx.textAlign = 'center';
-      ctx.fillText('No spending in this window', rect.width / 2, 110);
+      ctx.fillText('No spending', rect.width / 2, height/2);
       if (legend) legend.innerHTML = '';
       this._donutData = null;
       return;
@@ -4382,7 +4420,7 @@ class MoneyTrackerApp {
     if (other > 0) display.push(['Other', other]);
 
     // Save data for interactive hover math AND tooltips
-    this._donutData = { display, grand, rect, txs: txsByCategory };
+    this._donutData = { display, grand, rect, height, radius, txs: txsByCategory };
 
     // Bind hover events only once
     if (!canvas._hasInteractiveListeners) {
@@ -4393,11 +4431,11 @@ class MoneyTrackerApp {
         const r = canvas.getBoundingClientRect();
         const x = e.clientX - r.left;
         const y = e.clientY - r.top;
-        const cx = r.width / 2, cy = 110;
+        const cx = r.width / 2, cy = this._donutData.height / 2;
         const dx = x - cx, dy = y - cy;
         const dist = Math.sqrt(dx * dx + dy * dy);
 
-        if (dist > 78 - 26 && dist < 78 + 10) {
+        if (dist > this._donutData.radius*.67 && dist < this._donutData.radius+8) {
           let angle = Math.atan2(dy, dx);
           if (angle < 0) angle += Math.PI * 2;
 
@@ -4462,14 +4500,15 @@ class MoneyTrackerApp {
     const canvas = document.getElementById('dashCategoryDonut');
     if (!canvas) return;
 
-    const { display, grand, rect } = this._donutData;
+    const { display, grand, rect, height, radius:baseRadius } = this._donutData;
     const ctx = canvas.getContext('2d');
     canvas.width = rect.width * window.devicePixelRatio;
-    canvas.height = 220 * window.devicePixelRatio;
+    canvas.height = height * window.devicePixelRatio;
+    canvas.style.height = height+'px';
     ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-    ctx.clearRect(0, 0, rect.width, 220);
+    ctx.clearRect(0, 0, rect.width, height);
 
-    const cx = rect.width / 2, cy = 110, baseRadius = 78;
+    const cx = rect.width / 2, cy = height/2, thickness = Math.round(baseRadius/3);
     let startA = -Math.PI / 2;
 
     display.forEach(([cat, val]) => {
@@ -4484,7 +4523,7 @@ class MoneyTrackerApp {
       // Draw the slice
       ctx.beginPath();
       ctx.arc(cx, cy, radius, startA, endA);
-      ctx.arc(cx, cy, radius - 26, endA, startA, true);
+      ctx.arc(cx, cy, radius - thickness, endA, startA, true);
       ctx.closePath();
       ctx.fillStyle = cfg.color; ctx.fill();
       ctx.strokeStyle = '#0a0a0f'; ctx.lineWidth = 2; ctx.stroke();
@@ -4493,7 +4532,7 @@ class MoneyTrackerApp {
       const pct = (val / grand) * 100;
       if (pct >= 6) {
         const midAngle = startA + (sliceA / 2);
-        const midRadius = radius - 13; // Middle of the 26px thick ring
+        const midRadius = radius - thickness/2; // Middle of the 26px thick ring
         const tx = cx + Math.cos(midAngle) * midRadius;
         const ty = cy + Math.sin(midAngle) * midRadius;
 
@@ -4534,7 +4573,7 @@ class MoneyTrackerApp {
 
       ctx.fillStyle = '#f0f2f8';
       ctx.font = '700 16px JetBrains Mono';
-      ctx.fillText('$' + grand.toFixed(0), cx, cy + 10);
+      ctx.fillText(new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0}).format(grand), cx, cy + 10, Math.max(20,baseRadius*1.25));
     }
   }
 

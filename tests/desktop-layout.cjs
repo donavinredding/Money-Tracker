@@ -31,8 +31,9 @@ for(const width of widths){
    app.restoreProfileCopy(profile,'Design test');
  });
  const labels=await page.locator('#tabStrip > button:visible').evaluateAll(buttons=>buttons.map(b=>b.innerText.trim()));
- assert.deepEqual(labels,width>=850?['Dashboard','Checking','Savings','Calendar','Forecaster','Debt','Net Worth']:['Today','Accounts','Calendar','Forecaster','Debt'],'nav labels at '+width);
+ assert.deepEqual(labels,width>=850?['Dashboard','Checking','Savings','Calendar','Forecaster','Debt','Net Worth']:['Today','Calendar','Debt'],'nav labels at '+width);
  const topRows=await page.locator('#tabStrip > button:visible').evaluateAll(buttons=>[...new Set(buttons.map(b=>Math.round(b.getBoundingClientRect().top)))]);
+ if(width<850)assert.equal(await page.locator('#tabStrip > button:visible svg').count(),3);
  if(width>=850){
   assert.equal(topRows.length,1,'one desktop nav row at '+width);
   assert.equal(await page.locator('.desktop-monthly-card[open]').count(),1);
@@ -44,7 +45,19 @@ for(const width of widths){
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width,'no page overflow '+width+' '+tab);
    if(tab==='dashboard'){
     await page.locator('#dashCategoryLegend .legend-item').first().waitFor();
-    if(width>=850)assert.ok(await page.locator('#dashCategoryLegend').evaluate(n=>n.scrollWidth<=n.clientWidth+1),'no legend clipping');
+    assert.ok(await page.locator('#dashCategoryLegend').evaluate(n=>n.scrollWidth<=n.clientWidth+1),'no legend clipping');
+    if(width<850){
+      await page.locator('#paydayDetails > summary').click();
+      assert.ok(await page.locator('#paydayBuffer').isVisible());
+      await page.locator('#paydayBuffer').fill('0');
+      await page.getByRole('button',{name:'Save buffer'}).click();
+      assert.match(await page.locator('#paydayDetails').innerText(),/Your buffer\s*\$0\.00/);
+      await page.getByRole('button',{name:'Accounts',exact:true}).click();
+      await page.locator('#accountStrip').waitFor();
+      await page.getByRole('button',{name:'Today',exact:true}).click();
+      await page.getByRole('button',{name:'Forecaster',exact:true}).click();
+      await page.getByRole('heading',{name:'Forecaster',exact:true}).waitFor();
+    }
    }
    if(tab==='calendar'){
     assert.ok(await page.locator('#calendarGrid .calendar-cell').count()>=28);

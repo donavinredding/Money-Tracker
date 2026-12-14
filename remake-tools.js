@@ -155,7 +155,7 @@ const TrackerRemake = (() => {
     const draw=()=>{list.replaceChildren();const start=MoneyPlan.localDate(),end=MoneyPlan.addDays(start,+view.value-1);
       const bills=['CHECKING','SAVINGS'].flatMap(account=>MoneyPlan.buildEvents(app.state,{account,startDate:start,endDate:end})).filter(e=>e.source==='recurring'&&e.kind==='expense'&&e.cents<0).sort((a,b)=>a.date.localeCompare(b.date));
       if(!bills.length)el('p','No scheduled bills in this range.',list,'mp-muted');
-      for(const row of bills){const r=el('div',null,list,'remake-list-row');const desc=el('div',null,r);el('strong',row.label,desc);el('small',row.date,desc);el('strong',money(row.cents/100),r,'remake-loss');}
+      for(const row of bills){const r=el('div',null,list,'remake-list-row');const desc=el('div',null,r);el('strong',row.label,desc);el('small',new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric'}).format(new Date(row.date+'T12:00:00')),desc);el('strong',money(row.cents/100),r,'remake-loss');}
     };
     view.addEventListener('change',()=>{app.upcomingBillDays=+view.value;draw();});draw();
   }
