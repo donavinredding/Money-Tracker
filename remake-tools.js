@@ -20,9 +20,9 @@ const TrackerRemake = (() => {
     header.querySelector('button').focus();
     return root;
   }
-  function lines(parent,series,{label,axis,marks=[],onMark}={}){
+  function lines(parent,series,{label,axis,marks=[],onMark,ticks=[],placement=false}={}){
     const ns='http://www.w3.org/2000/svg', make=(tag,attrs,text)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text!=null)n.textContent=text;return n;};
-    const w=580,h=245,g={l:72,r:26,t:20,b:38}, vals=series.flatMap(s=>s.values);
+    const w=580,h=245,g={l:86,r:31,t:20,b:38}, vals=series.flatMap(s=>s.values);
     const low=Math.min(...vals), high=Math.max(...vals), spread=high-low||1, maxCount=Math.max(2,...series.map(s=>s.values.length));
     const x=i=>g.l+i*(w-g.l-g.r)/(maxCount-1),y=v=>g.t+(high-v)/spread*(h-g.t-g.b);
     const svg=make('svg',{viewBox:'0 0 '+w+' '+h,role:'img','aria-label':label||'Line comparison',class:'remake-chart'});
@@ -31,7 +31,12 @@ const TrackerRemake = (() => {
       svg.append(make('line',{x1:g.l,y1:yy,x2:w-g.r,y2:yy,stroke:'#42465c','stroke-opacity':'.55'}),make('text',{x:g.l-8,y:yy+4,'text-anchor':'end',class:'remake-axis'},axis?axis(v):money(v)));
     }
     const colors=['#9daecc','#00e5ff','#bc92ff'];
-    series.forEach((s,j)=>{const c=s.color||colors[j%3];svg.append(make('polyline',{points:s.values.map((v,i)=>x(i)+','+y(v)).join(' '),stroke:c,'stroke-width':'2.6','stroke-dasharray':s.dash?'7 5':'none',fill:'none'})); const end=s.values.at(-1); if(Number.isFinite(end))svg.append(make('circle',{cx:x(s.values.length-1),cy:y(end),r:4,fill:c}));});
+    const order=series.map((s,j)=>[s,j]);if(placement)order.sort((a,b)=>Number(!!a[0].dash)-Number(!!b[0].dash));
+    order.forEach(([s,j])=>{const c=s.color||colors[j%3];svg.append(make('polyline',{points:s.values.map((v,i)=>x(i)+','+y(v)).join(' '),stroke:c,'stroke-width':'2.6','stroke-dasharray':s.dash?'7 5':'none',fill:'none'})); const end=s.values.at(-1); if(Number.isFinite(end))svg.append(make('circle',{cx:x(s.values.length-1),cy:y(end),r:4,fill:c}));});
+    for(const [i,tick] of ticks){
+      const align=i===0?'start':i===maxCount-1?'end':'middle';
+      svg.append(make('text',{x:x(i),y:h-13,'text-anchor':align,class:'remake-axis'},tick));
+    }
     for(const m of marks){
       const datum=series[m.series], v=datum?.values[m.month];
       if(!Number.isFinite(v))continue;
@@ -42,7 +47,7 @@ const TrackerRemake = (() => {
     }
     parent.append(svg);
     const legend=el('div',null,parent,'remake-legend');
-    series.forEach((s,j)=>{const item=el('span',s.name+(s.values.length?' · '+money(s.values.at(-1)):''),legend);item.style.setProperty('--series',s.color||colors[j%3]);});
+    series.forEach((s,j)=>{const item=el('span',s.name+(!placement&&s.values.length?' · '+money(s.values.at(-1)):''),legend);item.style.setProperty('--series',s.color||colors[j%3]);});
   }
 
   const progressive=(taxable,thresholds,rates)=>thresholds.reduce((total,from,i)=>total+Math.max(0,Math.min(taxable,thresholds[i+1]??Infinity)-from)*rates[i],0);
@@ -125,7 +130,7 @@ const TrackerRemake = (() => {
       if(ar>100||br>100){el('p','Enter APYs from 0% to 100%.',output);return;}
       const a=apyValues(+amount.value,+deposit.value,ar,m), b=apyValues(+amount.value,+deposit.value,br,m), diff=b.at(-1)-a.at(-1);
       el('h3',Math.abs(diff)<.005?'Same estimated interest':money(Math.abs(diff))+(diff>0?' more':' less')+' interest with the comparison',output);
-      lines(output,[{name:as.name+' · '+ar+'%',values:a,dash:true},{name:(other?.name||'Custom rate')+' · '+br+'%',values:b,color:'#bc92ff'}],{label:'Projected savings balance'});
+      lines(output,[{name:as.name+' · '+ar+'%',values:a,dash:true},{name:(other?.name||'Custom rate')+' · '+br+'%',values:b,color:'#bc92ff'}],{label:'Projected savings balance',ticks:[[0,'Start'],[m,months.selectedOptions[0].textContent]]});
       el('p','Same starting amount and deposits for both rates. Assumes rates stay constant and deposits arrive at month-end. Nothing moves.',output,'mp-muted');
     };
     choice.addEventListener('change',()=>{const a=list.find(x=>x.key===choice.value);amount.value=a.balance;baseRate.value=a.rate??'';baseRate.previousElementSibling.textContent=a.rate==null?'Starting account APY (%) · not saved':'Starting account APY (%)';target.replaceChildren(...[['custom','Custom rate'],...list.filter(x=>x.key!==a.key).map(x=>[x.key,x.name])].map(([k,n])=>new Option(n,k)));nextRate.value='';draw();});
@@ -184,7 +189,7 @@ const TrackerRemake = (() => {
         const marks=plans.flatMap((p,i)=>p.accounts.filter(d=>d.monthPaid>0).map(d=>({series:i,month:d.monthPaid,label:names[i]+' · '+d.label+' final payment · '+when(d.monthPaid)})));
         const active=selected.value==='snowball'?1:selected.value==='extra'?2:-1;
         const chartData=plans.map((p,i)=>({values:p.paidIn!=null?Array.from({length:n},(_,j)=>(p.months[j]?.remaining||0)/100):p.months.map(x=>x.remaining/100),name:names[i],color:active<0||active===i?colors[i]:colors[i]+'66',dash:i===0}));
-        lines(graph,chartData,{label:'Normal, snowball, and targeted extra payment payoff forecasts',axis:n=>usd.format(n).replace(/\.00$/,''),marks,onMark:m=>{legend.textContent=m.label;}});
+        lines(graph,chartData,{label:'Normal, snowball, and targeted extra payment payoff forecasts',axis:n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:1}).format(n),ticks:[[0,'Today'],...(n>4?[[Math.floor((n-1)/2),when(Math.floor((n-1)/2))]]:[]),[n-1,when(n-1)]],placement:true,marks,onMark:m=>{legend.textContent=m.label;}});
         const stats=el('div',null,graph,'remake-fields');
         plans.forEach((p,i)=>{const d=el('div',null,stats);el('strong',names[i],d);el('p',p.paidIn!=null?when(p.paidIn):p.stop?'Promo deadline needs review':'No payoff within estimate',d,'mp-muted');});
         legend.textContent='Select a dot to see the estimated final payment month. Fixed monthly estimates; no new charges.';
@@ -204,19 +209,30 @@ const TrackerRemake = (() => {
       for(const t of entries)if(['income','expense'].includes(classify(t))&&(posted(t)||date>=cutoff||String(t.status).toLowerCase()==='pending'))sum+=Math.round(Number(t.amount)*100)||0;
       vals.push(sum/100);
     }
-    const top=el('div',null,host,'remake-row remake-month-net');
+    const cash=el('section',null,host,'desktop-calendar-cash');
+    const top=el('div',null,cash,'remake-row remake-month-net');
     el('strong',latest<cutoff?'Month-end net':'Projected month-end net',top);
     el('strong',(sum>0?'+':'')+money(sum/100),top,sum>0?'remake-gain':sum<0?'remake-loss':'');
-    el('h2','Cumulative net cash flow',host);
-    lines(host,[{name:'Net cash flow',values:vals,color:'#00e5ff'}],{label:'Cumulative month income less expenses, excluding transfers'});
-    el('p','Income minus expenses this month, excluding transfers. This is not your checking balance.',host,'mp-muted');
-    const header=el('div',null,host,'remake-row');el('h2','Transactions',header);
+    el('h2','Cumulative net cash flow',cash);
+    lines(cash,[{name:'Net cash flow',values:vals,color:'#00e5ff'}],{label:'Cumulative month income less expenses, excluding transfers',ticks:[[0,'Start'],[Math.floor(days/2),String(Math.floor(days/2))],[days,String(days)]]});
+    el('p','Income minus expenses this month, excluding transfers. This is not your checking balance.',cash,'mp-muted');
+    const activity=el('section',null,host,'desktop-calendar-activity');
+    const header=el('div',null,activity,'remake-row');el('h2','Transactions',header);
     const filter=select([['all','All'],['posted','Posted'],['upcoming','Upcoming & pending']],app.calendarTxnFilter||'all');filter.setAttribute('aria-label','Calendar transactions');header.append(filter);
-    const items=el('div',null,host);
+    const items=el('div',null,activity,'desktop-transactions');
+    const footer=el('div',null,activity,'desktop-transaction-footer');
+    const status=el('span',null,footer,'mp-muted');status.setAttribute('aria-live','polite');
+    const desktop=matchMedia('(min-width: 850px)').matches;
+    let limit=desktop?12:Infinity;
+    const more=btn(footer,'Show more',()=>{limit+=12;draw();more.focus();});
     const draw=()=>{items.replaceChildren();const shown=rows.filter(t=>filter.value==='all'||(filter.value==='posted'?posted(t):!posted(t)&&(t.date>=cutoff||String(t.status).toLowerCase()==='pending')));
       if(!shown.length)el('p','No transactions for this filter.',items,'mp-muted');
-      for(const t of shown){const b=btn(items,'',()=>app.openDayDrawer(t.date));b.classList.add('remake-list-row','remake-transaction');const desc=el('span',null,b);el('strong',t.nickname||t.description,desc);el('small',t.date+' · '+(posted(t)?'Posted':String(t.status).toLowerCase()==='pending'?'Pending':'Planned'),desc);el('strong',money(Number(t.amount)||0),b,classify(t)==='income'?'remake-gain':classify(t)==='expense'?'remake-loss':'');}
-    };filter.addEventListener('change',()=>{app.calendarTxnFilter=filter.value;draw();});draw();
+      const visible=shown.slice(0,limit);
+      footer.hidden=!desktop||!shown.length;
+      more.hidden=visible.length===shown.length;
+      status.textContent='Showing '+visible.length+' of '+shown.length+' transactions';
+      for(const t of visible){const b=btn(items,'',()=>app.openDayDrawer(t.date));b.classList.add('remake-list-row','remake-transaction');const desc=el('span',null,b);el('strong',t.nickname||t.description,desc);el('small',t.date+' · '+(posted(t)?'Posted':String(t.status).toLowerCase()==='pending'?'Pending':'Planned'),desc);el('strong',money(Number(t.amount)||0),b,classify(t)==='income'?'remake-gain':classify(t)==='expense'?'remake-loss':'');}
+    };filter.addEventListener('change',()=>{app.calendarTxnFilter=filter.value;limit=desktop?12:Infinity;draw();});draw();
   }
   return {panel,openApy,savings,today,calendar,apyValues,lines,paycheck,estimatePaycheck,debtCompare};
 })();

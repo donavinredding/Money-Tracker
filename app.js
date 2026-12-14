@@ -115,6 +115,7 @@ const DEFAULT_THEME = {
 class MoneyTrackerApp {
   constructor() {
     this.state = this.loadStateSafe();
+    matchMedia('(max-width: 849px)').addEventListener('change', () => this.updateSectionNavigation());
     this.activeProfile = this._bootstrapActive || 'Default';
     this.theme = this.loadTheme();
     this.currentTab = 'dashboard';
@@ -1422,14 +1423,21 @@ class MoneyTrackerApp {
   switchTab(tabId) {
     if (tabId !== 'calendar' && this.currentDrawerDate) this.closeDrawer();
     this.currentTab = tabId;
+    this.updateSectionNavigation();
+    this.renderTabContent(tabId);
+  }
+
+  updateSectionNavigation() {
+    const tabId = this.currentTab;
+    const compact = matchMedia('(max-width: 849px)').matches;
     document.querySelectorAll('#tabStrip button[data-tab]').forEach(b => {
-      const active = b.dataset.tab === tabId || (b.dataset.tab === 'checking' && ['savings','networth'].includes(tabId) && matchMedia('(max-width: 849px)').matches);
+      const active = b.dataset.tab === tabId || (b.dataset.tab === 'checking' && ['savings','networth'].includes(tabId) && compact);
       b.classList.toggle('active', active);
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
     });
     const strip = document.getElementById('accountStrip');
-    strip.hidden = !Object.hasOwn(accountViews, tabId);
+    strip.hidden = !compact || !Object.hasOwn(accountViews, tabId);
     // Preserve focus while switching account views: the buttons stay mounted.
     if (!strip.firstElementChild) {
       for (const [id, label] of Object.entries(accountViews)) {
@@ -1446,7 +1454,6 @@ class MoneyTrackerApp {
       if (button.dataset.tab === tabId) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
-    this.renderTabContent(tabId);
   }
 
   refreshCurrentView() {
@@ -1469,7 +1476,15 @@ class MoneyTrackerApp {
       forecaster: () => this.tplForecaster(),
       apy: () => this.tplApy()
     };
+    main.dataset.view = tabId;
     main.innerHTML = (t[tabId] || t.checking)();
+    const desktopTitles = {checking:'Checking',savings:'Savings',calendar:'Calendar',debts:'Debt',networth:'Net Worth'};
+    if (Object.hasOwn(desktopTitles, tabId)) {
+      const title = document.createElement('h1');
+      title.className = 'remake-heading desktop-page-title';
+      title.textContent = desktopTitles[tabId];
+      main.querySelector('.view-container')?.prepend(title);
+    }
     if (Object.hasOwn(optionalViews, tabId)) {
       const title = document.createElement('h1');
       title.className = 'remake-heading';
@@ -1503,11 +1518,11 @@ class MoneyTrackerApp {
   tplDashboard() {
     return `
       <section class="view-container active remake-today">
-        <h1 class="remake-heading">Today</h1>
+        <h1 class="remake-heading"><span class="remake-desktop-slot">Dashboard</span><span class="remake-mobile-slot">Today</span></h1>
         <div id="dashHero"></div>
         <section class="card" id="upcomingBillsPreview" aria-label="Upcoming bills"></section>
         <div class="remake-monthly-area">
-          <div class="card" style="flex-basis:100%; width:100%;">
+          <div class="card desktop-spending-card" style="flex-basis:100%; width:100%;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
               <h3 style="font-size:1rem; font-weight:600;">Spending by Category</h3>
               <select id="dashSpendingRange" data-ui-change="h1"
@@ -1525,7 +1540,7 @@ class MoneyTrackerApp {
             </div>
           </div>
 
-          <details class="card remake-report"><summary>Monthly cash flow</summary><section id="moneyMonthly" class="money-monthly"></section></details>
+          <details class="card remake-report desktop-monthly-card" ${matchMedia('(min-width: 850px)').matches ? 'open' : ''}><summary>Monthly cash flow</summary><section id="moneyMonthly" class="money-monthly"></section></details>
         </div>
       </section>`;
   }
@@ -1672,7 +1687,7 @@ class MoneyTrackerApp {
       <!-- TREND CHART -->
       <div class="card" style="margin-bottom:1.5rem;">
         <div class="money-chart-heading" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-          <h3 style="font-size:1rem; font-weight:600;">Total Household Position Trend</h3>
+          <div><h3 style="font-size:1rem; font-weight:600;">Cash balance trend</h3><p class="mp-muted">Checking and savings history plus current vaults. Excludes debt.</p></div>
           <div style="display:flex; gap:0.5rem; align-items:center;">
             <button class="btn btn-sm" data-action="renderCharts" title="Refresh charts">🔄</button>
             <div style="display:flex; gap:0.5rem;">
@@ -1778,7 +1793,7 @@ class MoneyTrackerApp {
 
   tplCalendar() {
     return `
-    <section class="view-container active">
+    <section class="view-container active desktop-calendar-layout">
       <div class="calendar-toolbar">
         <nav class="calendar-month-nav" aria-label="Calendar month navigation">
           <button class="btn btn-sm" data-action="changeMonth" data-offset="-1" aria-label="Previous month">‹</button>
@@ -1806,7 +1821,7 @@ class MoneyTrackerApp {
         </p>
       </section>
       <section id="remakeCalendarFlow" class="card"></section>
-      <details><summary>Monthly totals</summary><div id="calendarMonthSummary"></div></details>
+      <details class="desktop-calendar-totals"><summary>Monthly totals</summary><div id="calendarMonthSummary"></div></details>
       <details class="calendar-agenda">
         <summary>List of transactions by day</summary>
         <div class="calendar-mobile-view" id="calendarMobileList"></div>
@@ -2236,11 +2251,11 @@ class MoneyTrackerApp {
             <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.25rem;">Total swept from ${roundups.length} transactions</div>
           </div>
           <div style="background:var(--bg-base); padding:1rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle);">
-            <div class="stat-label">Savings Rate</div>
+            <div class="stat-label">Savings &amp; vaults as a share of cash assets</div>
             <div class="mono" style="font-size:1.4rem; font-weight:700; color:var(--accent-secondary);">
               ${totalAssets > 0 ? ((sav.available + chk.vaults) / totalAssets * 100).toFixed(1) : '0.0'}%
             </div>
-            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.25rem;">Percentage of assets held in savings & vaults</div>
+            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.25rem;">A negative checking balance can put this above 100%.</div>
           </div>
         </div>
       `;
@@ -4433,7 +4448,7 @@ class MoneyTrackerApp {
                      data-ui-mouseenter="h0" data-ui-value="${this.escapeHtml(cat)}"
                      data-ui-mouseleave="h0">
           <span style="width:8px;height:8px;border-radius:50%;background:${cfg.color};flex-shrink:0;"></span>
-          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escapeHtml(cat)}</span>
+          <span class="remake-legend-name" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escapeHtml(cat)}</span>
           <span style="margin-left:auto;color:var(--text-muted);white-space:nowrap;">$${val.toFixed(0)} <span style="font-size:0.62rem;color:var(--text-dim);">(${pct}%)</span></span>
         </div>`;
       }).join('');

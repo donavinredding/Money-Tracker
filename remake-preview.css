@@ -3,3 +3,88 @@
 @media(min-width:850px){.remake-desktop-slot{display:inline-flex}#accountStrip{display:none}.remake-mobile-slot{display:none!important}.remake-today .remake-monthly-area{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}}
 @media(max-width:640px){.remake-dialog{width:100%;max-height:100dvh;min-height:100dvh;border-radius:0}.remake-row>h2{font-size:1.05rem}.modal-overlay:has(.remake-dialog){padding:0}.remake-transaction{min-height:48px}.remake-preview-tools .btn{min-height:42px}}
 .remake-field[hidden],.remake-dialog [hidden],.remake-debt-hero [hidden]{display:none!important}.remake-marker{cursor:pointer}.remake-marker:focus{outline:none;stroke-width:4}.remake-route{padding:.5rem .7rem;border:1px solid var(--border-subtle);border-radius:var(--radius-md);color:var(--accent-primary)}.remake-add-debt{margin-top:.75rem;padding:.65rem;border-radius:var(--radius-md);border:1px dashed var(--accent-primary)}
+
+/* Desktop uses its own rhythm and navigation without changing phone controls. */
+.desktop-page-title { display:none; }
+.desktop-transaction-footer[hidden], .desktop-transaction-footer > button[hidden] { display:none; }
+@media (min-width:850px) {
+  :root { --desktop-width:1440px; --desktop-gutter:clamp(22px,3vw,48px); --desktop-gap:clamp(14px,1.65vw,24px); }
+  .top-bar, #tabStrip { padding-inline:max(var(--desktop-gutter),calc((100vw - var(--desktop-width))/2 + var(--desktop-gutter))); }
+  .top-bar { min-height:62px; padding-block:.65rem; }
+  #tabStrip { display:flex; align-items:stretch; justify-content:flex-start; gap:clamp(.2rem,1.3vw,1.2rem); }
+  #tabStrip > button { display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; min-height:46px; padding:.55rem clamp(.55rem,1.2vw,1.05rem); font-size:.9rem; color:var(--text-muted); }
+  #tabStrip > button:hover { color:var(--text-main); background:var(--bg-surface); }
+  #tabStrip > button[aria-current] { color:var(--accent-primary); }
+  #tabStrip > button.active::after { left:.5rem; right:.5rem; border-radius:3px; box-shadow:none; }
+  #accountStrip:not([hidden]) { display:none; }
+  .desktop-page-title { display:block; }
+  .view-container.active, .remake-today.view-container.active { max-width:var(--desktop-width); padding:clamp(22px,2.3vw,36px) var(--desktop-gutter) 2.6rem; }
+  .view-container .remake-heading, #moneyPlanner .remake-heading { margin:0 0 var(--desktop-gap); font-size:clamp(1.8rem,2.35vw,2.3rem); letter-spacing:-.032em; }
+  .view-container > .card, .view-container > .stat-header, .view-container > .table-toolbar { margin-block-end:var(--desktop-gap); }
+  #mainContent :is(.remake-dialog,.card,.mp-card,.stat-card) { box-shadow:none; }
+  .view-container > .stat-header { gap:var(--desktop-gap); }
+  .view-container > .stat-header .stat-value { font-size:clamp(1.35rem,2.1vw,1.85rem); font-variant-numeric:tabular-nums; }
+  .remake-today.view-container.active { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:var(--desktop-gap); align-items:start; }
+  .remake-today > .remake-heading, .remake-today > .remake-monthly-area { grid-column:1/-1; margin-bottom:0; }
+  .remake-today #dashHero .payday-plan, .remake-today #upcomingBillsPreview { margin:0; }
+  .remake-today #upcomingBillsPreview > .remake-row { flex-wrap:nowrap; gap:.7rem; padding-bottom:.55rem; }
+  .remake-today #upcomingBillsPreview select, .desktop-calendar-activity select { width:auto; max-width:100%; min-height:35px; }
+  .remake-today #upcomingBillsPreview h2, .desktop-calendar-layout h2 { font-size:1.05rem; }
+  .remake-today .remake-monthly-area { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:var(--desktop-gap); align-items:start; }
+  .remake-today .desktop-spending-card, .remake-today .desktop-monthly-card { min-width:0; margin:0; }
+  .desktop-spending-card .money-donut-layout { grid-template-columns:minmax(165px,42%) minmax(0,1fr); gap:.75rem; }
+  .desktop-spending-card #dashCategoryLegend { grid-template-columns:minmax(0,1fr)!important; }
+  .desktop-spending-card .legend-item { min-width:0; padding:.4rem .45rem; }
+  .desktop-spending-card .legend-item .remake-legend-name { white-space:normal!important; overflow:visible!important; overflow-wrap:anywhere; }
+  .desktop-monthly-card #moneyMonthly h2 { display:none; }
+  .desktop-monthly-card #moneyMonthly select { width:auto; }
+  .desktop-monthly-card > summary { font-size:1rem; }
+  #mainContent[data-view="checking"] .table-toolbar { align-items:flex-start; gap:.8rem; }
+  :is(#checkingTable,#mainContent[data-view="savings"] table) :is(td,th) { padding-block:.72rem; }
+  #mainContent[data-view="checking"] #checkingHistory { margin-top:0; }
+  #mainContent[data-view="savings"] #vaultList > div { padding-block:.72rem!important; }
+  .desktop-calendar-layout.view-container.active { display:grid; grid-template-columns:minmax(0,1.54fr) minmax(0,1fr); align-items:start; gap:var(--desktop-gap); }
+  .desktop-calendar-layout > :is(.desktop-page-title,.calendar-toolbar,.desktop-calendar-totals,.calendar-agenda) { grid-column:1/-1; margin:0; }
+  .desktop-calendar-layout > .calendar-month-view { grid-column:1; min-width:0; }
+  #remakeCalendarFlow { display:contents; }
+  .desktop-calendar-cash, .desktop-calendar-activity { padding:1rem 1.2rem; min-width:0; border:1px solid var(--border-subtle); border-radius:var(--radius-md); background:var(--bg-surface); }
+  .desktop-calendar-cash { grid-column:2; }
+  .desktop-calendar-activity { grid-column:1/-1; }
+  .desktop-calendar-cash .remake-chart { margin-top:.35rem; max-height:240px; }
+  .desktop-calendar-activity .remake-row { margin-bottom:.65rem; }
+  .desktop-transactions .remake-transaction { margin:0; border-radius:0; border:0; border-bottom:1px solid var(--border-subtle); padding:.62rem .3rem; background:transparent; }
+  .desktop-transactions .remake-transaction:hover { background:var(--bg-hover); }
+  .desktop-transaction-footer { display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding-top:.8rem; }
+  .desktop-transaction-footer .btn { min-height:34px; }
+  #mainContent[data-view="debts"] #remakeDebtCompare { padding:1.15rem 1.25rem; margin-bottom:var(--desktop-gap); }
+  #remakeDebtCompare .remake-chart { max-height:320px; margin:.3rem 0; }
+  #remakeDebtCompare .remake-legend { margin:.35rem 0 .65rem; }
+  #remakeDebtCompare .remake-fields { gap:.7rem; }
+  #remakeDebtCompare .remake-fields > div { padding:.55rem .65rem; border-radius:var(--radius-sm); background:var(--bg-base); }
+  #mainContent[data-view="debts"] :is(#loanList,#creditCardList) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr)); gap:var(--desktop-gap); }
+  #mainContent[data-view="debts"] :is(#loanList,#creditCardList) > * { min-width:0; padding:.9rem!important; border:1px solid var(--border-subtle)!important; border-radius:var(--radius-sm); background:var(--bg-elevated); }
+  #mainContent[data-view="debts"] :is(#loanList,#creditCardList):not(:empty) { margin-top:.9rem; }
+  #moneyPlanner { max-width:none; gap:var(--desktop-gap); }
+  #moneyPlanner .mp-head { display:grid;grid-template-columns:minmax(0,1fr) auto auto; align-items:center;gap:.35rem .65rem; }
+  #moneyPlanner .mp-head :is(.remake-heading,.remake-preview-tools) { margin:0; }
+  #moneyPlanner .mp-head > p { grid-column:1/-1; }
+  #moneyPlanner .mp-head [data-sample] { min-height:38px; margin:0; }
+  #moneyPlanner .remake-preview-tools .btn { min-height:38px; }
+  #moneyPlanner .mp-view-controls { padding:.6rem .8rem; border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-surface); }
+  #moneyPlanner .mp-toggles { margin:0; }
+  #mainContent .btn:focus-visible, #tabStrip .tab-btn:focus-visible { outline:2px solid var(--accent-primary); outline-offset:-2px; }
+}
+@media (min-width:850px) and (max-width:1060px) {
+  .desktop-spending-card .money-donut-layout { grid-template-columns:minmax(0,1fr); }
+  .desktop-calendar-layout.view-container.active { grid-template-columns:minmax(0,1fr); }
+  .desktop-calendar-cash { grid-column:1; }
+}
+@media (min-width:850px) {
+  .remake-today.view-container.active { grid-template-rows:auto auto 1fr auto; }
+  .remake-today #dashHero { grid-area:2 / 1 / 4 / 2; }
+  .remake-today #upcomingBillsPreview { grid-area:2 / 2 / 3 / 3; }
+  .remake-today .remake-monthly-area { display:contents; }
+  .remake-today .desktop-monthly-card { grid-area:3 / 2 / 5 / 3; }
+  .remake-today .desktop-spending-card { grid-area:4 / 1 / 5 / 2; }
+  .desktop-calendar-layout > .calendar-agenda { display:none; }
+}
