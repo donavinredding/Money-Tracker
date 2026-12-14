@@ -107,3 +107,10 @@
 .mp-ranges .btn{padding:.38rem .65rem}
 .mp-ranges [aria-pressed=true]{color:var(--accent-primary);border-color:var(--accent-primary);background:var(--bg-hover);font-weight:750}
 .mp-range-bar .mp-check{color:var(--text-main);font-weight:650}
+.mp-payoffs{display:grid;gap:.55rem;border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:.65rem}
+.mp-payoff-row{display:grid;gap:.3rem;padding:.55rem;border-radius:var(--radius-md);background:var(--bg-base)}
+.mp-payoff-dot{fill:var(--bg-base);stroke:var(--mp-series);stroke-width:2.5;pointer-events:all}
+.mp-key .mp-key-payoff::before{width:.6rem;height:.6rem;border:2px solid var(--accent-primary);border-radius:50%}
+.mp-payoff-event{color:var(--accent-primary);font-weight:700}
+.mp-link-row{margin-top:.35rem}
+.mp-payoff-jump{justify-self:start;color:var(--accent-primary);max-width:100%;white-space:normal;text-align:left}

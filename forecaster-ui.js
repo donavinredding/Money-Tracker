@@ -125,12 +125,18 @@ const ForecasterUI = (() => {
     const monthly=document.getElementById('forecasterMonthlyTemplate')?.content.firstElementChild?.cloneNode(true);
     let grain='week',range='month',sample=false,includePay=true,includeDebt=true,sampleDebt=true,highlight=null;
     let draft=null, preview=null, focusDate=null, month=null;
-    let savedOpen=false, settingsOpen=false, tableOpen=false, debtOpen=false;
+    let savedOpen=false, settingsOpen=false, tableOpen=false, debtOpen=false, linksOpen=false;
     if(!selections.has(st))selections.set(st,new Set());
     const realEnabled=selections.get(st);
     const sampleEnabled=new Set(['sample-buy','sample-car']);
     const enabled=()=>sample?sampleEnabled:realEnabled;
     const debtOn=()=>sample?sampleDebt:includeDebt;
+    const loans=()=>Array.isArray(st.loans)?st.loans.filter(l=>l&&l.id!=null):[];
+    const loanLinks=()=>sample||!Array.isArray(st.planningLoanLinks)?[]:st.planningLoanLinks.filter(l=>l&&typeof l.loanId==='string'&&typeof l.groupId==='string');
+    const projected=(normal,extra)=>typeof MoneyPayoff==='undefined'||!debtOn()||!loanLinks().length
+      ?{events:normal,extras:extra,milestones:[],results:[],notes:[]}
+      :MoneyPayoff.linkedPayments(normal,extra,loans(),loanLinks(),sourceDay);
+
     const debtOverride=()=>new Map(Array.isArray(st.planningDebtOverrides)?st.planningDebtOverrides.filter(row=>Array.isArray(row)&&typeof row[0]==='string'&&typeof row[1]==='boolean'):[]);
 
     const focus=(key)=>root.querySelector(key)?.focus({preventScroll:true});
@@ -149,9 +155,9 @@ const ForecasterUI = (() => {
     ];
     let editorOpen=false;
     const baseBuffer=()=>sample?10000:Math.max(0,safeNumber(st.planningBufferCents,10000));
-    const core=()=>{
+    const core=(long=false)=>{
       const startDate=sample?demoDay:sourceDay;
-      const endDate=range==='week'?addDays(startDate,6):addDays(addMonths(startDate,range==='month'?1:range==='year'?12:36),-1);
+      const endDate=long?addDays(addMonths(startDate,120),-1):range==='week'?addDays(startDate,6):addDays(addMonths(startDate,range==='month'?1:range==='year'?12:36),-1);
       const posted=sample?[]:app.getOrderedLedger('CHECKING').filter(t=>!['pending','estimated','planned','scheduled'].includes(String(t.status||'').toLowerCase()));
       const ending=posted.at(-1)?.balance;
       const opening=ending!=null&&String(ending).trim()&&Number.isFinite(Number(ending))
@@ -161,7 +167,8 @@ const ForecasterUI = (() => {
       const all=sample?sampleEvents.filter(e=>e.date<=endDate):MoneyPlan.buildEvents(st,{account:'CHECKING',startDate,endDate,extendRecurring:true});
       const overrides=debtOverride();
       const eligible=e=>e.source==='recurring'&&e.cents<0&&!e.vaultId;
-      const debt=e=>eligible(e)&&(overrides.get(debtKey(e))??scheduledDebt(e));
+      const groups=new Set(loanLinks().map(l=>l.groupId));
+      const debt=e=>eligible(e)&&(groups.has(e.groupId)||(overrides.get(debtKey(e))??scheduledDebt(e)));
       const bills=new Map();
       for(const e of all.filter(eligible)){
         const key=debtKey(e);
@@ -194,8 +201,11 @@ const ForecasterUI = (() => {
         const after=p.afterIncome||p.frequency==='payday';
         const dates=p.frequency==='monthly'?monthlyDates(p.date,endDate):p.frequency==='payday'?payDates():[p.date];
         if(!dates.length)note='No configured paydays match this window. Try a monthly or one-time extra instead.';
-        scenarioEvents=dates.map(d=>({...debit(d,p.cents),afterIncome:!!after}));
-        const primary=Math.round(p.cents*(p.splitPercent||100)/100), secondary=p.cents-primary;
+        const primary=Math.round(p.cents*(p.debtSecond?(p.splitPercent||100):100)/100), secondary=p.cents-primary;
+        if(p.debt?.id&&p.debt.id!=='manual'||p.debtSecond?.id&&p.debtSecond.id!=='manual'){
+          const tagged=(date,amount,term)=>({...debit(date,amount),afterIncome:!!after,...(term?.id&&term.id!=='manual'?{loanId:String(term.id)}:{})});
+          scenarioEvents=dates.flatMap(d=>[...(primary?[tagged(d,primary,p.debt)]:[]),...(secondary?[tagged(d,secondary,p.debtSecond)]:[])]);
+        }else scenarioEvents=dates.map(d=>({...debit(d,p.cents),afterIncome:!!after}));
         if(quoteDebt)debts=[{terms:p.debt,extraCents:primary},...(p.debtSecond&&secondary>0?[{terms:p.debtSecond,extraCents:secondary}]:[])].flatMap(({terms,extraCents})=>{
           if(!terms||!extraCents||typeof MoneyDebt==='undefined')return [];
           const quoteDates=p.frequency==='monthly'?monthlyDates(p.date,addMonths(startDate,599)):dates;
@@ -213,7 +223,7 @@ const ForecasterUI = (() => {
       const r=evaluate(core,p);
       return {...r,sim:MoneyPlan.simulate({...core,events:r.events,scenarioEvents:r.scenarioEvents})};
     }
-    function combined(core,plans,classic){
+    function combined(core,plans,classic,viewCore=core){
       const original=core.events;
       let events=classic.events;
       const notes=[...classic.notes], delayed=new Set(), dueEvents=[...classic.extra];
@@ -231,7 +241,8 @@ const ForecasterUI = (() => {
         if(r.note)notes.push(p.name+': '+r.note);
         dueEvents.push(...r.scenarioEvents);
       }
-      return {sim:MoneyPlan.simulate({...core,events,scenarioEvents:dueEvents}),notes};
+      const model=projected(events,dueEvents);
+      return {sim:MoneyPlan.simulate({...viewCore,events:model.events,scenarioEvents:model.extras}),notes:[...notes,...model.notes],model};
     }
     function form(parent,core){
       if(!editorOpen)return;
@@ -339,7 +350,7 @@ const ForecasterUI = (() => {
         add(row,'td','',fmt(g.closingCents));add(row,'td','',fmt(g.lowCents)+' · '+labelDate(g.lowDate,range==='year'||range==='three'));
       }
     }
-    function chart(parent,base,alt,buffer){
+    function chart(parent,base,alt,buffer,marks){
       const wrap=add(parent,'div','mp-plot');
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
       svg.setAttribute('viewBox','0 0 420 220');svg.setAttribute('role','img');
@@ -373,6 +384,18 @@ const ForecasterUI = (() => {
         const picked=sim.days.find(d=>d.date===focusDate);
         if(picked)dot(focusDate,picked.lowCents,5,'mp-day-dot');
       }
+      for(const [list,sim,cls] of [[marks.base,base,'mp-series-base'],[marks.plan,alt,'mp-series-plan']]){
+        if(!sim)continue;
+        for(const mark of list){
+          const day=sim.days.find(d=>d.date===mark.date);
+          const event=day?.events.find(e=>e.payoff&&e.loanId===mark.loanId);
+          if(!event)continue;
+          const dot=draw('circle',{cx:x(mark.date),cy:y(day.closingCents),r:6,class:'mp-payoff-dot '+cls,'data-payoff-mark':mark.loanId});
+          const tooltip=document.createElementNS(svg.namespaceURI,'title');
+          tooltip.textContent=mark.label+' · '+labelDate(mark.date,true);
+          dot.append(tooltip);
+        }
+      }
       // Clicking on the graph is optional; the date picker and calendar work without it.
       svg.addEventListener('click',e=>{
         const m=svg.getScreenCTM();if(!m)return;
@@ -386,6 +409,12 @@ const ForecasterUI = (() => {
       add(key,'span','mp-key-base',debtOn()?'Current forecast':'Forecast without debt');
       if(alt)add(key,'span','mp-key-plan','With selected scenarios');
       add(key,'span','mp-key-low','Dots = low balances');
+      const visibleMarks=(alt?marks.plan:marks.base).filter(m=>m.date>=base.startDate&&m.date<=base.endDate);
+      if([...marks.base,...marks.plan].some(m=>m.date>=base.startDate&&m.date<=base.endDate))add(key,'span','mp-key-payoff','Outlined dot = final payment');
+      for(const mark of visibleMarks.slice(0,3)){
+        const jump=btn(parent,mark.label+' · '+labelDate(mark.date,true),()=>{touchDate(mark.date);paint();focus('[data-forecast-day="'+mark.date+'"]');},'btn btn-sm mp-payoff-jump');
+        jump.dataset.payoffDate=mark.date;
+      }
     }
 
     function calendar(parent,cfg,sim){
@@ -424,7 +453,7 @@ const ForecasterUI = (() => {
       if(withPlans)add(section,'p','mp-muted',(debtOn()?'Current forecast low: ':'Without debt low: ')+fmt(current.lowCents));
       if(day.events.length){
         const list=add(section,'ul','mp-day-events');
-        for(const e of day.events)add(list,'li','mp-calendar-row',e.label+' · '+fmt(e.cents)+(e.certainty==='estimated'?' · estimated':''));
+        for(const e of day.events)add(list,'li','mp-calendar-row'+(e.payoff?' mp-payoff-event':''),e.label+' · '+fmt(e.cents)+(e.certainty==='estimated'?' · estimated':''));
       }else add(section,'p','mp-muted','No expected activity on this date.');
     }
 
@@ -471,6 +500,7 @@ const ForecasterUI = (() => {
       if(p.kind==='debt'){
         if(!debts.length)add(card,'p','mp-muted','No payoff estimate available for these inputs.');
         for(const {quote,terms,extraCents} of debts){
+          if(loanLinks().some(l=>l.loanId===String(terms.id))){add(card,'p','mp-muted',terms.label+' uses the linked monthly payment. See Estimated final payments.');continue;}
           const {baseline,plan}=quote;
           const outcome=Number.isFinite(quote.monthsSaved)&&Number.isFinite(quote.interestSavedCents)
             ? ' · '+quote.monthsSaved+' months sooner · '+fmt(quote.interestSavedCents)+' interest saved' : '';
@@ -500,18 +530,97 @@ const ForecasterUI = (() => {
       return card;
     }
 
+    function loanSetup(parent){
+      if(sample)return;
+      const setup=details(parent,'Link car or card payments');
+      setup.open=linksOpen;setup.addEventListener('toggle',()=>{linksOpen=setup.open;});
+      const known=loans().filter(l=>!(Number(l.escrow)>0));
+      const recurring=new Map();
+      for(const t of st.transactions||[]){
+        if(t?.account!=='CHECKING'||!t.groupId||Number(t.amount)>=0||String(t.status).toLowerCase()!=='estimated'||t.vaultId||t.deletedAt)continue;
+        if(t.ruleConfig?.freq&&t.ruleConfig.freq!=='months'||Number(t.ruleConfig?.interval||1)!==1)continue;
+        recurring.set(String(t.groupId),String(t.nickname||t.description||'Checking payment'));
+      }
+      const links=loanLinks();
+      add(setup,'p','mp-muted','Link a monthly Checking bill to a saved debt. The graph uses that bill’s dates and amounts and stops it when the estimated balance reaches zero. Your real bill stays on the calendar.');
+      if(!known.length)add(setup,'p','mp-muted','First add a car loan or credit card under Debt Payoff, with its current balance and APR.');
+      if(!recurring.size)add(setup,'p','mp-muted','First schedule a monthly payment in Checking on the Calendar.');
+      if(known.length&&recurring.size){
+        const controls=add(setup,'div','mp-controls');
+        const loan=field(controls,'Loan or credit card',select('linkedLoan',[['','Choose a saved debt'],...known.map(l=>[String(l.id),String(l.name||'Debt')])],''));
+        const bill=field(controls,'Monthly payment in Checking',select('linkedBill',[['','Choose a scheduled bill'],...[...recurring.entries()].sort((a,b)=>a[1].localeCompare(b[1]))],''));
+        loan.addEventListener('change',()=>{bill.value=links.find(l=>l.loanId===loan.value)?.groupId||'';});
+        const saveLink=btn(controls,'Link payment',()=>{
+          if(!loan.value||!bill.value){app.showToast('Choose a debt and a scheduled payment.');return;}
+          if(links.some(l=>l.groupId===bill.value&&l.loanId!==loan.value)){app.showToast('That payment is already linked to another debt.');return;}
+          st.planningLoanLinks=[...links.filter(l=>l.loanId!==loan.value),{loanId:loan.value,groupId:bill.value}];
+          app.saveState();linksOpen=true;paint();focus('#mp-payoff-summary');
+        },'btn btn-primary');saveLink.dataset.linkPayment='yes';
+      }
+      for(const l of links){
+        const row=add(setup,'div','mp-controls mp-link-row');
+        const name=known.find(k=>String(k.id)===l.loanId)?.name||'Unavailable debt';
+        add(row,'span','',name+' → '+(recurring.get(l.groupId)||'Missing monthly bill'));
+        const b=btn(row,'Unlink',()=>{st.planningLoanLinks=links.filter(x=>x!==l);app.saveState();linksOpen=true;paint();focus('[data-link-payment]');});
+        b.setAttribute('aria-label','Unlink '+name);
+      }
+    }
+    function showPayoffs(parent,base,comparison,cfg){
+      if(!debtOn()||!base.results.length)return;
+      const panel=add(parent,'section','mp-payoffs');
+      panel.id='mp-payoff-summary';panel.tabIndex=-1;
+      add(panel,'h3','','Estimated final payments');
+      const when=r=>!r||r.error?'Not estimated':r.alreadyPaid?'No balance left':r.payoffDate?labelDate(r.payoffDate,true):'Not reached in the known schedule';
+      for(const result of base.results){
+        const other=comparison?.results.find(x=>x.loanId===result.loanId);
+        const row=add(panel,'div','mp-payoff-row');
+        add(row,'strong','',result.name);
+        add(row,'p','mp-muted','Current: '+when(result)+(other?' · With scenarios: '+when(other):''));
+        if(result.error)add(row,'p','mp-warn',result.error);
+        if(Number.isFinite(result.interestCents)&&Number.isFinite(other?.interestCents)&&other.interestCents<result.interestCents)
+          add(row,'p','mp-gain',fmt(result.interestCents-other.interestCents)+' less estimated interest');
+        const selected=other||result;
+        if(selected.payoffDate)add(row,'p','mp-muted',selected.name+' final payment · '+labelDate(selected.payoffDate,true)+(selected.payoffDate>cfg.endDate?' · outside this chart range':''));
+        const control=add(row,'div','mp-controls');
+        if(selected.payoffDate&&selected.payoffDate<addMonths(cfg.startDate,36)){
+          const needsRange=selected.payoffDate>cfg.endDate;
+          btn(control,needsRange?'Show payoff on timeline':'Show final payment',()=>{
+            if(needsRange){range=selected.payoffDate<addMonths(cfg.startDate,12)?'year':'three';grain=range==='year'?'month':'year';}
+            touchDate(selected.payoffDate);paint();focus('[data-forecast-day="'+selected.payoffDate+'"]');
+          });
+        }
+        const loan=loans().find(l=>String(l.id)===result.loanId);
+        if(loan&&!result.error&&!result.alreadyPaid){
+          const b=btn(control,'Try an extra payment',()=>{
+            if(preview){app.showToast('Save or discard your open preview first.');return;}
+            const group=loanLinks().find(l=>l.loanId===result.loanId)?.groupId;
+            const date=cfg.events.find(e=>e.source==='recurring'&&e.groupId===group)?.date||cfg.startDate;
+            draft={id:null,name:'Extra toward '+result.name,kind:'debt',date,cents:0,frequency:'monthly',debt:{...debtTerms(loan,app),id:result.loanId}};
+            editorOpen=true;paint();focus('[name=amount]');
+          });
+          b.setAttribute('aria-label','Try an extra payment for '+result.name);
+        }
+      }
+      add(panel,'p','mp-muted','Estimated from the saved balance and APR, with fixed monthly interest. New card charges, changing rates, fees, and lender payoff adjustments are not included.');
+    }
+
     function paint(){
       root.replaceChildren();
       if(typeof MoneyPlan==='undefined'){add(root,'p','mp-warn','Forecaster components did not load. Refresh once to try again.');return;}
-      const cfg=core(), baseline=MoneyPlan.simulate(cfg);
+      const cfg=core();
+      const modelCore=debtOn()&&loanLinks().length?core(true):cfg;
+      const baseModel=projected(modelCore.events,[]);
+      const baseline=MoneyPlan.simulate({...cfg,events:baseModel.events});
       const plans=sample?samplePlans:cleanPlans(st);
       if(!focusDate||focusDate<cfg.startDate||focusDate>cfg.endDate)touchDate(cfg.startDate);
       const selected=plans.filter(p=>enabled().has(p.id)||p.id===preview?.id).map(p=>p.id===preview?.id?preview:p);
       if(preview&&!plans.some(p=>p.id===preview.id))selected.push(preview);
       const chosen=selected.filter(p=>debtOn()||p.kind!=='debt');
       const classic=sample?[]:classicRows(st.scenarios);
-      const classicModel=classicImpact(cfg,debtOn()?classic:classic.filter(p=>p.type!=='loan'&&!(p.type==='bill'&&cfg.bills.get('group:'+p.groupId)?.selected)),app);
-      const outcome=chosen.length||classicModel.affects.size?combined(cfg,chosen,classicModel):null;
+      const allowedClassic=debtOn()?classic:classic.filter(p=>p.type!=='loan'&&!(p.type==='bill'&&cfg.bills.get('group:'+p.groupId)?.selected));
+      const classicModel=classicImpact(cfg,allowedClassic,app);
+      const longClassic=modelCore===cfg?classicModel:classicImpact(modelCore,allowedClassic,app);
+      const outcome=chosen.length||classicModel.affects.size?combined(modelCore,chosen,longClassic,cfg):null;
       const enabledCount=chosen.length+classicModel.affects.size;
       root.monthlyPlanDelta=sample?0:selected.reduce((sum,p)=>sum-(p.kind==='monthly'||p.kind==='debt'&&p.frequency==='monthly'?p.cents/100:0),0);
       const alt=outcome?.sim;
@@ -585,7 +694,7 @@ const ForecasterUI = (() => {
       }
       const pair=add(section,'div','mp-graph-pair');
       const visual=add(pair,'div','mp-visual');
-      chart(visual,baseline,alt,cfg.bufferCents);
+      chart(visual,baseline,alt,cfg.bufferCents,{base:baseModel.milestones,plan:outcome?.model.milestones||[]});
       visual.append(toolbar);if(pane)visual.append(pane);
       movePlan(visual,cfg,active,chosen,shown);
       const side=add(pair,'div','mp-calendar-side');
@@ -594,7 +703,9 @@ const ForecasterUI = (() => {
       const grp=field(data,'Group table by',select('grain',[['day','Day'],['week','Week'],['month','Month'],['year','Year']],grain));
       grp.addEventListener('change',()=>{grain=grp.value;tableOpen=true;paint();focus('[name=grain]');});
       projectionTable(data,shown);
-      const notes=outcome?.notes||classicModel.notes;
+      showPayoffs(section,baseModel,outcome?.model,cfg);
+      loanSetup(section);
+      const notes=[...new Set([...classicModel.notes,...baseModel.notes,...(outcome?.notes||[])])];
       if(notes.length){
         const reasons=details(section,'Scenario notes ('+notes.length+')');
         for(const note of notes)add(reasons,'p','mp-muted',note);
