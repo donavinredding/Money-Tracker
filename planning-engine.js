@@ -221,6 +221,8 @@ const MoneyPlan = (() => {
   // this plan once. Overdue pending items lower the opening day; already-posted
   // rows belong to the ledger and are not added again. For the app's expanded
   // schedules, retain their dates and one-time overrides.
+  function cfgBase(row) { return Number.isFinite(row.ruleConfig?.baseAmount) ? row.ruleConfig.baseAmount : row.amount; }
+
   function buildEvents(state,{account='CHECKING',startDate,endDate,pendingAlreadyIncluded=false,extendRecurring=false}={}) {
     const [start,end]=horizon(startDate,endDate);
     const tx=Array.isArray(state?.transactions)?state.transactions:[];
@@ -258,7 +260,7 @@ const MoneyPlan = (() => {
         const slot=JSON.stringify([row.groupId,scheduled]);
         if(activeOverrides.has(slot)||!Number.isInteger(dateIndex(scheduled))||!Number.isInteger(dateIndex(pay?.date))
           ||!Number.isFinite(pay?.amount)||pay.amount<=0)continue;
-        const k=key({...row,amount:pay.amount},pay.date);
+        const k=key({...row,amount:Number(cfgBase(row))<0?-pay.amount:pay.amount},pay.date);
         const posted=tx.find(r=>sameAccount(r)&&String(r.status).toLowerCase()==='posted'&&!reservedDeposits.has(r)&&k&&key(r,r.date)===k);
         if(posted){
           reservedDeposits.add(posted);
@@ -280,7 +282,7 @@ const MoneyPlan = (() => {
       const adjusted=Number.isInteger(dateIndex(pay?.date))&&Number.isFinite(pay?.amount)&&pay.amount>0;
       if(matchedAdjustments.has(JSON.stringify([row.groupId,date])))return;
       const override=cfg.amountOverrides?.[date];
-      const amount=adjusted?pay.amount:Number.isFinite(override)?override:Number.isFinite(cfg.baseAmount)?cfg.baseAmount:row.amount;
+      const amount=adjusted?(Number(cfgBase(row))<0?-pay.amount:pay.amount):Number.isFinite(override)?override:cfgBase(row);
       const next={...row,id:row.groupId?row.groupId+'_'+i:row.id,date:adjusted?pay.date:date,amount};
       if(adjusted)next.paycheckScheduledDate=date;
       else delete next.paycheckScheduledDate;

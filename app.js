@@ -897,7 +897,7 @@ class MoneyTrackerApp {
       const amountOverrides = cfg.amountOverrides || {};
       const paycheckOverrides = moneyPlain(cfg.paycheckOverrides) ? cfg.paycheckOverrides : {};
       const normalizedDesc = String(tmpl.description || '').trim().toUpperCase();
-      const matchesPay = t => t.account === tmpl.account && Number(t.amount) > 0
+      const matchesPay = t => t.account === tmpl.account && Math.sign(Number(t.amount)) === (baseAmount < 0 ? -1 : 1)
         && String(t.description || '').trim().toUpperCase() === normalizedDesc;
       // Reserve a matching deposit for the specific adjusted paycheck. It must
       // not cancel a different paycheck whose regular date is in the same month.
@@ -906,7 +906,7 @@ class MoneyTrackerApp {
       for (const [scheduledDate, pay] of Object.entries(paycheckOverrides).sort()) {
         if (!moneyDate(scheduledDate) || !moneyDate(pay?.date) || !Number.isFinite(pay?.amount) || pay.amount <= 0) continue;
         const deposit = posted.find(t => !usedDeposits.has(t) && matchesPay(t) && t.date === pay.date
-          && Math.round(Number(t.amount) * 100) === Math.round(pay.amount * 100));
+          && Math.round(Math.abs(Number(t.amount)) * 100) === Math.round(pay.amount * 100));
         if (deposit) {
           usedDeposits.add(deposit);
           matchedOverrides.add(scheduledDate);
@@ -958,7 +958,7 @@ class MoneyTrackerApp {
 
         if (!alreadyPosted && !isSkipped) {
           const item = { ...tmpl, id: `${tmpl.groupId}_${i}`, date: adjusted ? override.date : dateStr,
-            amount: adjusted ? override.amount : Object.hasOwn(amountOverrides, dateStr) && Number.isFinite(amountOverrides[dateStr]) ? amountOverrides[dateStr] : baseAmount,
+            amount: adjusted ? (baseAmount < 0 ? -override.amount : override.amount) : Object.hasOwn(amountOverrides, dateStr) && Number.isFinite(amountOverrides[dateStr]) ? amountOverrides[dateStr] : baseAmount,
             reminderDismissed: config.dismissedDates.includes(dateStr), ruleConfig: config, isTemplate: false };
           if (adjusted) item.paycheckScheduledDate = dateStr;
           else delete item.paycheckScheduledDate;
@@ -1203,8 +1203,8 @@ class MoneyTrackerApp {
       const paycheckOverrides = { ...config.paycheckOverrides };
       const scheduled = tx.paycheckScheduledDate || tx.date;
       const dismissedDates = [...new Set([...(config.dismissedDates || []), scheduled])];
-      if (mode === 'once' && tx.paycheckScheduledDate && newAmt > 0) {
-        paycheckOverrides[scheduled] = { date: tx.date, amount: newAmt };
+      if (mode === 'once' && tx.paycheckScheduledDate && magnitude > 0) {
+        paycheckOverrides[scheduled] = { date: tx.date, amount: magnitude };
       } else if (mode === 'once') {
         amountOverrides[scheduled] = newAmt;
         if (tx.paycheckScheduledDate) {
@@ -1217,7 +1217,9 @@ class MoneyTrackerApp {
         if (item.groupId !== tx.groupId || item.status !== 'estimated') continue;
         const itemDate = item.paycheckScheduledDate || item.date;
         item.ruleConfig = { ...config, baseAmount, amountOverrides, paycheckOverrides, dismissedDates };
-        item.amount = paycheckOverrides[itemDate]?.amount ?? (Object.hasOwn(amountOverrides, itemDate) ? amountOverrides[itemDate] : baseAmount);
+        const adjusted = paycheckOverrides[itemDate]?.amount;
+        item.amount = Number.isFinite(adjusted) ? (baseAmount < 0 ? -adjusted : adjusted)
+          : Object.hasOwn(amountOverrides, itemDate) ? amountOverrides[itemDate] : baseAmount;
         item.reminderDismissed = dismissedDates.includes(itemDate);
       }
     }
@@ -1705,7 +1707,7 @@ class MoneyTrackerApp {
       for (const item of this.state.transactions) {
         if (item.groupId !== tx.groupId || item.status !== 'estimated') continue;
         const config = item.ruleConfig || {};
-        item.ruleConfig = { ...config, skippedDates: [...new Set([...(config.skippedDates || []), tx.date])] };
+        item.ruleConfig = { ...config, skippedDates: [...new Set([...(config.skippedDates || []), tx.paycheckScheduledDate || tx.date])] };
       }
     }
     this.state.transactions = this.state.transactions.filter(item => item !== tx);
@@ -6485,17 +6487,20 @@ class MoneyTrackerApp {
           </select></div>
           <div><label class="stat-label">Category</label><select id="recCategory" data-ui-change="h12">${catOpts}</select></div>
           
-          <!-- Recurring amount and history-based average -->
           <div>
-            <label class="stat-label">Amount ($)</label>
+            <label class="stat-label" for="recAmount">Amount ($)</label>
             <div style="display:flex; gap:0.5rem; align-items:center;">
-              <input type="number" step="0.01" id="recAmount" data-ui-change="h12" ${v.category === 'Income' ? 'min="0"' : ''} value="${v.amount === '' ? '' : (v.category === 'Income' ? Math.abs(Number(v.amount)) : Number(v.amount)).toFixed(2)}" style="flex:1; min-width:0;">
-              
-              <!-- NEW +/- BUTTON -->
-              <button class="btn btn-sm" data-ui-click="h22" style="${v.category === 'Income' ? 'display:none;' : ''}padding:0 10px; font-weight:bold; font-size:1rem;" title="Flip between Income (+) and Expense (-)">+/-</button>
-              
+              <input type="number" min="0" step="0.01" inputmode="decimal" id="recAmount" data-ui-change="h12" aria-describedby="recAmountDirection" value="${v.amount === '' ? '' : Math.abs(Number(v.amount)).toFixed(2)}" style="flex:1; min-width:0;">
               <button class="btn btn-sm" data-ui-click="h23" style="border-color:var(--accent-primary); color:var(--accent-primary);" title="Fill the amount using up to 3 recent transactions that match the description">Use average</button>
             </div>
+            <small id="recAmountDirection" aria-live="polite" style="display:block; color:var(--text-muted); margin-top:.35rem;">${this.recurringDirectionLabel(v.category, v.category === 'Transfers' && Number(v.amount) > 0)}</small>
+          </div>
+          <div id="recTransferDirectionField" ${v.category === 'Transfers' ? '' : 'hidden'}>
+            <label class="stat-label" for="recTransferDirection">Transfer direction for this account</label>
+            <select id="recTransferDirection" data-ui-change="h12">
+              <option value="out">Money out</option>
+              <option value="in" ${v.category === 'Transfers' && Number(v.amount) > 0 ? 'selected' : ''}>Money in</option>
+            </select>
           </div>
 
           <div><label class="stat-label">Start Date</label><input type="date" id="recStart" value="${v.startDate}"></div>
@@ -6550,18 +6555,20 @@ class MoneyTrackerApp {
     if (wrapper) wrapper.style.display = isChecked ? 'block' : 'none';
   }
 
-  syncRecurringIncomeAmount() {
+  recurringDirectionLabel(category, transferIn) {
+    if (category === 'Income') return 'Money in · Income';
+    if (category === 'Transfers') return transferIn ? 'Money in · Transfer' : 'Money out · Transfer';
+    return 'Money out · Expense';
+  }
+
+  syncRecurringAmountDirection() {
     const input = document.getElementById('recAmount');
     if (!input) return;
-    const income = document.getElementById('recCategory')?.value === 'Income';
-    const sign = input.parentElement.querySelector('[data-ui-click="h22"]');
-    if (sign) sign.style.display = income ? 'none' : '';
-    if (!income) {
-      input.removeAttribute('min');
-      return;
-    }
-    input.min = '0';
+    const category = document.getElementById('recCategory').value;
     if (input.valueAsNumber < 0) input.value = Math.abs(input.valueAsNumber).toFixed(2);
+    document.getElementById('recTransferDirectionField').hidden = category !== 'Transfers';
+    document.getElementById('recAmountDirection').textContent = this.recurringDirectionLabel(
+      category, document.getElementById('recTransferDirection').value === 'in');
   }
 
   guessRecurringAmount() {
@@ -6585,13 +6592,8 @@ class MoneyTrackerApp {
     const sum = pastTxs.reduce((acc, t) => acc + Math.abs(parseFloat(t.amount) || 0), 0);
     const avg = sum / pastTxs.length;
 
-    // Check if the original category implies income
-    const cat = document.getElementById('recCategory')?.value;
-    const isIncome = cat === 'Income';
-    const finalAmt = isIncome ? avg : -avg;
-
     const amtEl = document.getElementById('recAmount');
-    if (amtEl) amtEl.value = finalAmt.toFixed(2);
+    if (amtEl) amtEl.value = avg.toFixed(2);
 
     this.showToast(`Filled from ${pastTxs.length} matching ${pastTxs.length === 1 ? 'transaction' : 'transactions'}. Save to apply.`);
   }
@@ -6671,7 +6673,9 @@ class MoneyTrackerApp {
     const acc = document.getElementById('recAccount').value;
     const cat = document.getElementById('recCategory').value;
     const entered = parseFloat(document.getElementById('recAmount').value);
-    const amt = cat === 'Income' ? Math.abs(entered) : entered;
+    const moneyIn = cat === 'Income' || (cat === 'Transfers' && document.getElementById('recTransferDirection')?.value === 'in');
+    const signed = amount => moneyIn ? Math.abs(amount) : -Math.abs(amount);
+    const amt = signed(entered);
     const start = document.getElementById('recStart').value;
     const interval = Math.max(1, parseInt(document.getElementById('recInterval').value) || 1);
     const freq = document.getElementById('recFreq').value;
@@ -6681,7 +6685,7 @@ class MoneyTrackerApp {
     const rawCount = parseInt(document.getElementById('recCount')?.value) || 12;
     const count = Math.min(rawCount, 200);
 
-    if (!desc || isNaN(amt) || !start) {
+    if (!desc || !Number.isFinite(amt) || !start) {
       alert('Please fill in description, amount, and start date.');
       return;
     }
@@ -6698,9 +6702,9 @@ class MoneyTrackerApp {
       for (const key of ['amountOverrides', 'paycheckOverrides', 'skippedDates', 'dismissedDates']) {
         if (previous?.[key]) ruleConfig[key] = previous[key];
       }
-      if (cat === 'Income' && ruleConfig.amountOverrides) {
+      if (ruleConfig.amountOverrides) {
         ruleConfig.amountOverrides = Object.fromEntries(Object.entries(ruleConfig.amountOverrides)
-          .map(([date, amount]) => [date, Number.isFinite(amount) ? Math.abs(amount) : amount]));
+          .map(([date, amount]) => [date, Number.isFinite(amount) ? signed(amount) : amount]));
       }
       this.state.transactions = this.state.transactions.filter(
         t => !(t.status === 'estimated' && t.groupId === finalGroupId)
@@ -6980,7 +6984,6 @@ h18(event) { app.toggleAmountSign('pendingAmount'); },
 h19(event) { app.showToast('✅ Balances match perfectly!'); },
 h20(event) { app.addReconcileItemRow(); },
 h21(event) { this.parentElement.remove(); app.updateReconcileGap();; },
-h22(event) { if (document.getElementById('recCategory')?.value !== 'Income') app.toggleAmountSign('recAmount'); },
 h23(event) { app.guessRecurringAmount(); },
 h24(event) { app.openStorageFullModal(); },
 h25(event) { app.dismissStorageBanner(); }
@@ -7009,7 +7012,7 @@ h8(event) { app.updateScenarioPreview(); },
 h9(event) { app.onScenarioLoanChange(); },
 h10(event) { app.toggleReminderInput(); },
 h11(event) { app.onRecurringEndTypeChange(); },
-h12(event) { app.syncRecurringIncomeAmount(); }
+h12(event) { app.syncRecurringAmountDirection(); }
 },
 mouseenter: {
 h0(event) { app.showLegendTooltip(event, this.dataset.uiValue); }
