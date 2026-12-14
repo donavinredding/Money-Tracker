@@ -66,8 +66,13 @@ for(const width of widths){
      assert.equal(await items.count(),12);
      await page.getByRole('button',{name:'Show more'}).click();
      assert.equal(await items.count(),24);
-    }else assert.ok(await items.count()>=31);
-    await page.getByLabel('Calendar transactions').selectOption('posted');
+    }else {
+     assert.equal(await items.count(),12);
+     await page.getByRole('button',{name:'Show more'}).click();
+     assert.equal(await items.count(),24);
+    }
+    if(width>=850)await page.getByLabel('Calendar transactions',{exact:true}).selectOption('posted');
+    else await page.getByRole('button',{name:'Posted',exact:true}).click();
     assert.ok(await items.count()>0);
     assert.match(await items.first().innerText(),/Posted/);
     await items.first().click();

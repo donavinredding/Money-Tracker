@@ -1798,6 +1798,10 @@ class MoneyTrackerApp {
   tplCalendar() {
     return `
     <section class="view-container active desktop-calendar-layout">
+      <header class="calendar-phone-header">
+        <h1>Calendar</h1>
+        <button class="btn btn-sm" data-action="openManageRecurringModal">Recurring</button>
+      </header>
       <div class="calendar-toolbar">
         <nav class="calendar-month-nav" aria-label="Calendar month navigation">
           <button class="btn btn-sm" data-action="changeMonth" data-offset="-1" aria-label="Previous month">‹</button>
@@ -1818,10 +1822,8 @@ class MoneyTrackerApp {
         </div>
         <div class="calendar-grid" id="calendarGrid"></div>
         <p class="calendar-month-key">
-          <span><i class="calendar-symbol income" aria-hidden="true"></i>Income</span>
-          <span><i class="calendar-symbol expense" aria-hidden="true"></i>Expense</span>
-          <span><i class="calendar-symbol transfer" aria-hidden="true"></i>Transfer</span>
-          <span><i class="calendar-symbol other" aria-hidden="true"></i>Other</span>
+          <span><i class="calendar-symbol expense" aria-hidden="true"></i>Bills</span>
+          <span><i class="calendar-symbol income" aria-hidden="true"></i>Paychecks</span>
         </p>
       </section>
       <section id="remakeCalendarFlow" class="card"></section>
@@ -2780,24 +2782,11 @@ class MoneyTrackerApp {
       const daysInMonth = new Date(year, month + 1, 0).getDate();
       const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`;
 
-      const dayMap = new Map();
-      this.state.transactions.forEach(t => {
-        if (t.deletedAt) return;
-        if (t.date && t.date.startsWith(monthPrefix)) {
-          if (!dayMap.has(t.date)) dayMap.set(t.date, []);
-          dayMap.get(t.date).push(t);
-        }
-      });
-      this.state.pendingItems.forEach(t => {
-        if (t.date && t.date.startsWith(monthPrefix)) {
-          if (!dayMap.has(t.date)) dayMap.set(t.date, []);
-          dayMap.get(t.date).push(t);
-        }
-      });
+      const dayMap = TrackerRemake.calendarDays(this.state, monthPrefix);
 
       const classify = (t) => {
         const flow = t.flow || CATEGORY_FLOW_MAP[t.category] || '';
-        if (flow === 'Internal Transfer' || t.category === 'Transfers') return 'transfer';
+        if (flow === 'Internal Transfer' || t.category === 'Transfers' || t.vaultId) return 'transfer';
         const amt = parseFloat(t.amount) || 0;
         if (amt > 0) return 'income';
         if (amt < 0) return 'expense';
@@ -2814,11 +2803,15 @@ class MoneyTrackerApp {
         const cell = document.createElement('div');
         cell.className = 'calendar-cell other-month';
         cell.setAttribute('aria-hidden','true');
-        cell.textContent = date.getDate();
+        const day = document.createElement('span');
+        day.className = 'calendar-adjacent-day';
+        day.textContent = date.getDate();
+        cell.appendChild(day);
         gridFrag.appendChild(cell);
       };
       for (let i = 0; i < firstDay; i++) adjacent(new Date(year, month, 1-firstDay+i));
 
+      const pastMonth = monthPrefix < todayStr.slice(0,7);
       let totalIncome = 0, totalExpense = 0, totalTransfer = 0, hasActivity = false;
 
       for (let d = 1; d <= daysInMonth; d++) {
@@ -2829,14 +2822,11 @@ class MoneyTrackerApp {
         dayTxs.forEach(t => {
           const amt = parseFloat(t.amount) || 0;
           const kind = classify(t);
-          if (kind === 'income') dIncome += amt;
-          else if (kind === 'expense') dExpense += Math.abs(amt);
-          else if (kind === 'transfer') dTransfer += amt;
+          const inNet = TrackerRemake.calendarInNet(t,todayStr,pastMonth);
+          if (kind === 'income') { dIncome += amt; if (inNet) totalIncome += amt; }
+          else if (kind === 'expense') { dExpense += Math.abs(amt); if (inNet) totalExpense += Math.abs(amt); }
+          else if (kind === 'transfer') { dTransfer += amt; if (inNet) totalTransfer += amt; }
         });
-
-        totalIncome += dIncome;
-        totalExpense += dExpense;
-        totalTransfer += dTransfer;
 
         const isToday = dateStr === todayStr;
         const cell = document.createElement('button');
@@ -2858,8 +2848,16 @@ class MoneyTrackerApp {
           const marks = document.createElement('span');
           marks.className = 'calendar-cell-marks';
           marks.setAttribute('aria-hidden','true');
-          const categories = new Set(dayTxs.map(classify));
-          for (const kind of ['income','expense','transfer','other']) {
+          const activeRows = dayTxs.filter(t => !['estimated','planned','scheduled'].includes(String(t.status).toLowerCase()) || dateStr >= todayStr);
+          const categories = new Set(activeRows.flatMap(t => {
+            const kind = classify(t), flow = t.flow || CATEGORY_FLOW_MAP[t.category];
+            const label = t.nickname || t.description || '';
+            if (kind === 'expense' && (flow === 'Fixed Bill' || t.groupId)) return ['expense'];
+            if (kind === 'income' && !/refund|interest|reimburse/i.test(label) &&
+                (t.groupId || /pay(?:day|check|roll)|salary|wages/i.test(label))) return ['income'];
+            return [];
+          }));
+          for (const kind of ['expense','income']) {
             if (!categories.has(kind)) continue;
             const mark = document.createElement('i');
             mark.className = 'calendar-symbol '+kind;
@@ -2976,18 +2974,18 @@ class MoneyTrackerApp {
       drawer.className = 'drawer';
       document.body.appendChild(drawer);
     }
-    const dayTxs = this.state.transactions.filter(t => t.date === dateStr && !t.deletedAt)
-      .concat(this.state.pendingItems.filter(t => t.date === dateStr));
+    const dayTxs = TrackerRemake.calendarDays(this.state,dateStr.slice(0,7)).get(dateStr) || [];
 
     const classify = (t) => {
       const flow = t.flow || CATEGORY_FLOW_MAP[t.category] || '';
-      if (flow === 'Internal Transfer' || t.category === 'Transfers') return 'transfer';
+      if (flow === 'Internal Transfer' || t.category === 'Transfers' || t.vaultId) return 'transfer';
       const amt = parseFloat(t.amount) || 0;
       if (amt > 0) return 'income';
       if (amt < 0) return 'expense';
       return 'other';
     };
 
+    const today = MoneyPlan.localDate();
     const income = dayTxs.filter(t => classify(t) === 'income');
     const expenses = dayTxs.filter(t => classify(t) === 'expense');
     const transfers = dayTxs.filter(t => classify(t) === 'transfer');
@@ -3005,7 +3003,7 @@ class MoneyTrackerApp {
         ${txs.map(t => `
           <div style="background:var(--bg-base); padding:0.7rem 0.85rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-bottom:0.5rem;">
             <div style="font-weight:700; font-size:0.9rem;">${this.escapeHtml(t.nickname || t.description)}</div>
-            <div style="font-size:0.7rem; color:var(--text-dim); margin-bottom:0.35rem;">${this.escapeHtml(t.description)}${t.paycheckScheduledDate ? ' · Adjusted estimate' : ''}</div>
+            <div style="font-size:0.7rem; color:var(--text-dim); margin-bottom:0.35rem;">${this.escapeHtml(t.description)} · ${TrackerRemake.calendarLabel(t,classify(t),today)}${t.paycheckScheduledDate ? ' · Adjusted estimate' : ''}</div>
                         <div style="display:flex; justify-content:space-between; align-items:center;">
               <div style="display:flex; gap:8px; align-items:center;">
                 <span class="mono" style="font-weight:700; color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'}">$${(parseFloat(t.amount) || 0).toFixed(2)}</span>

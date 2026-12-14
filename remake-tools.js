@@ -197,43 +197,200 @@ const TrackerRemake = (() => {
     }
     controls.addEventListener('input',render);render();
   }
+  const calendarStatus = row => String(row.status || '').toLowerCase();
+  const calendarPosted = row => calendarStatus(row) === 'posted';
+  const calendarPending = row => calendarStatus(row) === 'pending';
+  const calendarPlanned = row => ['estimated','planned','scheduled'].includes(calendarStatus(row));
+  const calendarLabel = (row, kind, cutoff) => calendarPosted(row) ? 'Posted' : calendarPending(row) ? 'Pending' : row.date < cutoff ? 'Unconfirmed' : kind === 'income' ? 'Expected' : 'Scheduled';
+  const calendarInNet = (row, cutoff, past) => calendarPosted(row) || (!past && (row.date >= cutoff || calendarPending(row)));
+
+  // Use one reconciled set for the month grid, day drawer, list and cash-flow chart.
+  function calendarDays(state, prefix) {
+    const map = new Map(), posted = new Map(), pending = new Map(), seen = new Set();
+    const valid = row => row && !row.deletedAt && !row.isTemplate && /^\d{4}-\d{2}-\d{2}$/.test(row.date) && row.date.startsWith(prefix+'-');
+    const append = row => {
+      if (!map.has(row.date)) map.set(row.date, []);
+      map.get(row.date).push(row);
+    };
+    const key = row => {
+      const description = String(row.description || row.nickname || '').trim().toLowerCase().replace(/\s+/g,' ');
+      const cents = MoneyPlan.toCents(row.amount);
+      return description && row.account && Number.isFinite(cents) ? JSON.stringify([row.account,row.date,cents,description]) : null;
+    };
+    const count = (keys, k) => { if(k) keys.set(k,(keys.get(k)||0)+1); };
+    const consume = (keys,k) => {
+      if (!k || !keys.get(k)) return false;
+      keys.set(k,keys.get(k)-1);
+      return true;
+    };
+    const unique = row => {
+      if (!row.id) return true;
+      const id = JSON.stringify([row.account,row.id]);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    };
+    const tx = (state.transactions || []).filter(valid);
+    for (const row of tx.filter(calendarPosted)) {
+      append(row);
+      count(posted,key(row));
+    }
+    const unmatchedPosted = new Map(posted);
+    for (const row of [...tx.filter(calendarPending), ...(state.pendingItems || []).filter(valid)]) {
+      if (!unique(row)) continue;
+      const k = key(row);
+      if (consume(unmatchedPosted,k)) continue;
+      count(pending,k);
+      append(calendarPending(row) ? row : {...row,status:'pending'});
+    }
+    for (const row of tx.filter(calendarPlanned)) {
+      if (!unique(row)) continue;
+      const slot = row.paycheckScheduledDate || row.date;
+      if (row.ruleConfig?.skippedDates?.includes(slot) || row.ruleConfig?.dismissedDates?.includes(slot)) continue;
+      const k = key(row);
+      if (consume(posted,k) || consume(pending,k)) continue;
+      append(row);
+    }
+    return map;
+  }
+
+  function calendarProjection(dayMap, classify, prefix, days, cutoff) {
+    const start = prefix+'-01', end = prefix+'-'+days;
+    const past = end < cutoff;
+    const postedUntil = past ? days : cutoff < start ? 0 : Number(cutoff.slice(-2));
+    const credits = Array(days+1).fill(0), anticipated = Array(days+1).fill(0);
+    for (const [date, rows] of dayMap) {
+      const day = Number(date.slice(-2));
+      if (day < 1 || day > days) continue;
+      for (const row of rows) {
+        if (row.vaultId || !['expense','income'].includes(classify(row))) continue;
+        const cents = MoneyPlan.toCents(row.amount);
+        if (!Number.isFinite(cents)) continue;
+        if (calendarPosted(row)) {
+          if (day <= postedUntil) credits[day] += cents;
+          else anticipated[day] += cents;
+        } else if (calendarInNet(row,cutoff,past)) {
+          anticipated[Math.max(day,postedUntil)] += cents;
+        }
+      }
+    }
+    const actual = [[0,0]], expected = [];
+    let total = 0;
+    for (let i=1;i<=postedUntil;i++) actual.push([i,total+=credits[i]]);
+    if (!past) {
+      expected.push([postedUntil,total]);
+      for (let i=postedUntil;i<=days;i++) expected.push([i,total+=anticipated[i]]);
+    }
+    return {actual,expected,total,past,postedUntil};
+  }
+
+  function calendarChart(parent, model, days, prefix) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    const add = (tag,attrs,text) => {
+      const item = document.createElementNS(svg.namespaceURI,tag);
+      for (const [key,val] of Object.entries(attrs)) item.setAttribute(key,val);
+      if (text != null) item.textContent=text;
+      svg.append(item);
+    };
+    const w=360,h=156,l=60,r=9,t=12,b=27;
+    const values=[...model.actual,...model.expected].map(point=>point[1]/100);
+    const low=Math.min(0,...values), high=Math.max(0,...values);
+    const floor=low===high?-1:low, ceiling=low===high?1:high;
+    const x=i=>l+i*(w-l-r)/days, y=v=>t+(ceiling-v)*(h-t-b)/(ceiling-floor);
+    svg.setAttribute('viewBox','0 0 '+w+' '+h);
+    svg.setAttribute('class','remake-chart calendar-cash-chart');
+    svg.setAttribute('role','img');
+    svg.setAttribute('aria-label',(model.past?'Posted cash flow':'Posted and expected cash flow')+' · Month-end net '+money(model.total/100));
+    const compact=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:1});
+    for (const axis of [...new Set([floor,0,ceiling])]) {
+      const pos=y(axis);
+      add('line',{x1:l,y1:pos,x2:w-r,y2:pos,class:axis===0?'calendar-zero-axis':'calendar-grid-axis'});
+      if(axis!==0 && Math.abs(pos-y(0))<15) continue;
+      add('text',{x:l-7,y:pos+3.5,'text-anchor':'end'},Math.abs(axis)<1000?money(axis).replace(/\.00$/,''):compact.format(axis));
+    }
+    add('path',{d:'M'+l+' '+t+'V'+(h-b)+'H'+(w-r),class:'calendar-grid-axis',fill:'none'});
+    const draw=(points,cls)=>{
+      if(points.length<2)return;
+      const [[first,amount],...rest]=points;
+      const path='M'+x(first)+' '+y(amount/100)+rest.map(([i,v])=>'H'+x(i)+'V'+y(v/100)).join('');
+      add('path',{d:path,class:cls,fill:'none','vector-effect':'non-scaling-stroke'});
+    };
+    draw(model.expected,'calendar-plot-expected');draw(model.actual,'calendar-plot-posted');
+    const mid=model.postedUntil>=7&&model.postedUntil<=days-7?model.postedUntil:Math.ceil(days/2);
+    for (const [i,d,anchor] of [[0,1,'start'],[mid,mid,'middle'],[days,days,'end']]) {
+      const date = prefix+'-'+String(d).padStart(2,'0');
+      add('text',{x:x(i),y:h-9,'text-anchor':anchor},moneyDateLabel(date).split(',')[0]);
+    }
+    parent.append(svg);
+    const legend=el('div',null,parent,'calendar-cash-legend');
+    el('span','Posted',legend,'calendar-key-posted');
+    if(!model.past)el('span','Expected',legend,'calendar-key-expected');
+  }
+
   function calendar(app, dayMap, classify){
     const host=document.querySelector('#remakeCalendarFlow');if(!host)return;
-    host.replaceChildren();const y=app.calendarMonth.getFullYear(),m=app.calendarMonth.getMonth(),prefix=y+'-'+String(m+1).padStart(2,'0'),cutoff=MoneyPlan.localDate();
+    host.replaceChildren();
+    const y=app.calendarMonth.getFullYear(),m=app.calendarMonth.getMonth();
+    const days=new Date(y,m+1,0).getDate(),prefix=y+'-'+String(m+1).padStart(2,'0'),cutoff=MoneyPlan.localDate();
     const rows=[...dayMap.values()].flat().sort((a,b)=>b.date.localeCompare(a.date));
-    const posted=t=>String(t.status).toLowerCase()==='posted';
-    const latest=MoneyPlan.addDays(prefix+'-01',new Date(y,m+1,0).getDate()-1);
-    let sum=0;const vals=[0];
-    const days=new Date(y,m+1,0).getDate();
-    for(let d=1;d<=days;d++){const date=prefix+'-'+String(d).padStart(2,'0');const entries=dayMap.get(date)||[];
-      for(const t of entries)if(['income','expense'].includes(classify(t))&&(posted(t)||date>=cutoff||String(t.status).toLowerCase()==='pending'))sum+=Math.round(Number(t.amount)*100)||0;
-      vals.push(sum/100);
-    }
+    const model=calendarProjection(dayMap,classify,prefix,days,cutoff);
     const cash=el('section',null,host,'desktop-calendar-cash');
     const top=el('div',null,cash,'remake-row remake-month-net');
-    el('strong',latest<cutoff?'Month-end net':'Projected month-end net',top);
-    el('strong',(sum>0?'+':'')+money(sum/100),top,sum>0?'remake-gain':sum<0?'remake-loss':'');
-    el('h2','Cumulative net cash flow',cash);
-    lines(cash,[{name:'Net cash flow',values:vals,color:'#00e5ff'}],{label:'Cumulative month income less expenses, excluding transfers',ticks:[[0,'Start'],[Math.floor(days/2),String(Math.floor(days/2))],[days,String(days)]]});
-    el('p','Income minus expenses this month, excluding transfers. This is not your checking balance.',cash,'mp-muted');
+    el('strong',model.past?'Month-end net':'Projected month-end net',top);
+    const signed = n => (n>0?'+':'')+money(n);
+    el('strong',signed(model.total/100),top,model.total>0?'remake-gain':model.total<0?'remake-loss':'');
+    const chartCard=el('div',null,cash,'calendar-cash-card');
+    el('h2','Cumulative net cash flow',chartCard);
+    el('p','Income minus expenses · Transfers excluded',chartCard,'calendar-cash-caption');
+    calendarChart(chartCard,model,days,prefix);
     const activity=el('section',null,host,'desktop-calendar-activity');
-    const header=el('div',null,activity,'remake-row');el('h2','Transactions',header);
-    const filter=select([['all','All'],['posted','Posted'],['upcoming','Upcoming & pending']],app.calendarTxnFilter||'all');filter.setAttribute('aria-label','Calendar transactions');header.append(filter);
+    const header=el('div',null,activity,'remake-row calendar-activity-head');
+    el('h2','Transactions',header);
+    const options=[['all','All'],['posted','Posted'],['upcoming','Upcoming']];
+    const filter=select(options,app.calendarTxnFilter||'all');
+    filter.setAttribute('aria-label','Calendar transactions');
+    filter.className='calendar-filter-select';header.append(filter);
+    const group=el('div',null,header,'calendar-filter-buttons');
+    group.setAttribute('role','group');group.setAttribute('aria-label','Filter calendar transactions');
+    const buttons=options.map(([value,label])=>btn(group,label,()=>applyFilter(value)));
+    el('p','Chart still shows the whole month',activity,'calendar-filter-note mp-muted');
     const items=el('div',null,activity,'desktop-transactions');
     const footer=el('div',null,activity,'desktop-transaction-footer');
     const status=el('span',null,footer,'mp-muted');status.setAttribute('aria-live','polite');
-    const desktop=matchMedia('(min-width: 850px)').matches;
-    let limit=desktop?12:Infinity;
-    const more=btn(footer,'Show more',()=>{limit+=12;draw();more.focus();});
-    const draw=()=>{items.replaceChildren();const shown=rows.filter(t=>filter.value==='all'||(filter.value==='posted'?posted(t):!posted(t)&&(t.date>=cutoff||String(t.status).toLowerCase()==='pending')));
+    let limit=12;
+    const more=btn(footer,'Show more',()=>{const previous=limit;limit+=12;draw();items.children[previous]?.focus({preventScroll:true});});
+    function applyFilter(value){
+      filter.value=value;app.calendarTxnFilter=value;limit=12;draw();
+    }
+    function draw(){
+      buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(filter.value===options[i][0])));
+      items.replaceChildren();
+      const shown=rows.filter(row=>filter.value==='all'||(filter.value==='posted'?calendarPosted(row):!model.past&&!calendarPosted(row)&&(row.date>=cutoff||calendarPending(row))));
       if(!shown.length)el('p','No transactions for this filter.',items,'mp-muted');
       const visible=shown.slice(0,limit);
-      footer.hidden=!desktop||!shown.length;
+      footer.hidden=!shown.length;
       more.hidden=visible.length===shown.length;
       status.textContent='Showing '+visible.length+' of '+shown.length+' transactions';
-      for(const t of visible){const b=btn(items,'',()=>app.openDayDrawer(t.date));b.classList.add('remake-list-row','remake-transaction');const desc=el('span',null,b);el('strong',t.nickname||t.description,desc);el('small',moneyDateLabel(t.date)+' · '+(posted(t)?'Posted':String(t.status).toLowerCase()==='pending'?'Pending':'Planned'),desc);el('strong',money(Number(t.amount)||0),b,classify(t)==='income'?'remake-gain':classify(t)==='expense'?'remake-loss':'');}
-    };filter.addEventListener('change',()=>{app.calendarTxnFilter=filter.value;limit=desktop?12:Infinity;draw();});draw();
+      for(const row of visible){
+        const b=btn(items,'',()=>app.openDayDrawer(row.date));
+        b.classList.add('remake-list-row','remake-transaction');
+        const kind=classify(row), label=calendarLabel(row,kind,cutoff);
+        const name=row.nickname||row.description||'Transaction', fullDate=moneyDateLabel(row.date);
+        const amount=Number(row.amount)||0;
+        b.setAttribute('aria-label', [name,fullDate,label,signed(amount)].join(' · '));
+        const date=el('span',null,b,'calendar-list-date');
+        date.setAttribute('aria-hidden','true');
+        el('span',fullDate.split(' ')[0],date);
+        el('strong',String(Number(row.date.slice(-2))),date);
+        const desc=el('span',null,b,'calendar-list-description');
+        el('strong',name,desc);
+        el('small',fullDate+' · '+label,desc,'calendar-list-desktop-meta');
+        el('small',label,desc,'calendar-list-badge calendar-status-'+label.toLowerCase());
+        el('strong',signed(amount),b,'calendar-list-amount '+(kind==='income'?'remake-gain':kind==='expense'?'remake-loss':''));
+      }
+    }
+    filter.addEventListener('change',()=>applyFilter(filter.value));draw();
   }
-  return {panel,openApy,savings,today,calendar,apyValues,lines,paycheck,estimatePaycheck,debtCompare};
+  return {panel,openApy,savings,today,calendar,calendarDays,calendarProjection,calendarLabel,calendarInNet,apyValues,lines,paycheck,estimatePaycheck,debtCompare};
 })();
 if(typeof module==='object'&&module.exports)module.exports=TrackerRemake;

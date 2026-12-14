@@ -26,8 +26,8 @@ const cases=[{width:320,zone:'America/Los_Angeles'},{width:1321,zone:'Pacific/Au
     app.switchTab('calendar');
    });
    const list=page.locator('.remake-transaction');
-   assert.match(await list.first().innerText(),/Dec 28, 2026/);
-   assert.match(await list.nth(1).innerText(),/Dec 27, 2026/);
+   assert.match(await list.first().getAttribute('aria-label'),/Dec 28, 2026/);
+   assert.match(await list.nth(1).getAttribute('aria-label'),/Dec 27, 2026/);
    await page.locator('[data-calendar-date="2026-12-28"]').click();
    await page.getByRole('heading',{name:'Details for Dec 28, 2026'}).waitFor();
    await page.locator('#dayDrawer').getByRole('button',{name:'Close',exact:true}).click();
