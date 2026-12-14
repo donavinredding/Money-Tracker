@@ -89,12 +89,13 @@
   .desktop-calendar-layout > .calendar-agenda { display:none; }
 }
 
-/* Match the selected Today view and shared three-icon phone rail. */
+/* Match the selected Today view and shared phone rail. */
 .mobile-tab-logo { display:none; }
 @media (min-width:850px) { .remake-today > .today-heading { grid-column:1/-1; } }
 @media (max-width:849px) {
-  body { padding-bottom:calc(66px + env(safe-area-inset-bottom, 0px)); }
-  #tabStrip { position:fixed; inset:auto 0 0; z-index:100; display:grid;grid-template-columns:repeat(5,minmax(0,1fr)); gap:0; width:100%;padding:.28rem .25rem calc(.28rem + env(safe-area-inset-bottom, 0px));background:var(--bg-surface);border:0;border-top:1px solid var(--border-subtle);box-shadow:0 -8px 18px #0005; }
+  html { --mt-rail-safe:env(safe-area-inset-bottom, 0px); scroll-padding-bottom:calc(66px + var(--mt-rail-safe)); }
+  body { padding-bottom:calc(66px + var(--mt-rail-safe)); }
+  #tabStrip { position:fixed; inset:auto 0 0; z-index:100; display:grid;grid-template-columns:repeat(5,minmax(0,1fr)); gap:0; width:100%;padding:.28rem .25rem calc(.28rem + var(--mt-rail-safe));background:var(--bg-surface);border:0;border-top:1px solid var(--border-subtle);box-shadow:0 -8px 18px #0005; }
   #tabStrip > button { display:none; }
   #tabStrip > :is([data-tab="dashboard"],[data-tab="checking"],[data-tab="calendar"],[data-tab="forecaster"],[data-tab="debts"]) { display:grid;grid-template-rows:24px auto;place-content:center;justify-items:center;gap:.14rem;min-height:54px;padding:.28rem .08rem;font-size:clamp(.63rem,2.8vw,.77rem);line-height:1.2;color:var(--text-muted); }
   #tabStrip > button.active { color:var(--accent-primary); }
@@ -145,10 +146,16 @@
   #dashCategoryLegend .legend-item > span:last-child > span { display:none; }
   .today-spending-note { margin-top:.3rem;padding-top:.35rem;border-top:1px solid var(--border-subtle);color:var(--text-muted);font-size:.72rem; }
   .remake-today .desktop-monthly-card { margin-top:.55rem; }
-  .toast-container { bottom:calc(74px + env(safe-area-inset-bottom, 0px)); }
+  .toast-container { bottom:calc(74px + var(--mt-rail-safe)); }
 }
 @media (max-width:849px) {
   #tabStrip > button[aria-current="page"] { color:var(--accent-primary); }
   .today-room > strong { font-size:clamp(1.8rem,9.35vw,3.4rem); }
   .today-next svg { color:var(--accent-primary); }
+}
+
+@media (max-width:849px) and (display-mode:browser) {
+  /* A browser toolbar is not part of the app rail. Keep a small stable edge
+     allowance without growing the rail each time the toolbar reappears. */
+  html[data-android-viewport] { --mt-rail-safe:min(8px, env(safe-area-max-inset-bottom, 8px)); }
 }
