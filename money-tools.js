@@ -6,6 +6,10 @@ const moneyDate = (value) => {
   const d = new Date(value + 'T00:00:00Z');
   return !Number.isNaN(+d) && d.toISOString().slice(0, 10) === value;
 };
+// Display only: never convert stored ISO dates or form values to this format.
+const moneyDateFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+const moneyDateLabel = value => moneyDate(value) ? moneyDateFormat.format(new Date(value+'T00:00:00Z')) : '—';
+const moneyTickDate = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric'});
 const moneyNumber = value => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
 const moneyText = value => typeof value === 'string';
 const moneyUSD = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});

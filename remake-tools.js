@@ -231,7 +231,7 @@ const TrackerRemake = (() => {
       footer.hidden=!desktop||!shown.length;
       more.hidden=visible.length===shown.length;
       status.textContent='Showing '+visible.length+' of '+shown.length+' transactions';
-      for(const t of visible){const b=btn(items,'',()=>app.openDayDrawer(t.date));b.classList.add('remake-list-row','remake-transaction');const desc=el('span',null,b);el('strong',t.nickname||t.description,desc);el('small',t.date+' · '+(posted(t)?'Posted':String(t.status).toLowerCase()==='pending'?'Pending':'Planned'),desc);el('strong',money(Number(t.amount)||0),b,classify(t)==='income'?'remake-gain':classify(t)==='expense'?'remake-loss':'');}
+      for(const t of visible){const b=btn(items,'',()=>app.openDayDrawer(t.date));b.classList.add('remake-list-row','remake-transaction');const desc=el('span',null,b);el('strong',t.nickname||t.description,desc);el('small',moneyDateLabel(t.date)+' · '+(posted(t)?'Posted':String(t.status).toLowerCase()==='pending'?'Pending':'Planned'),desc);el('strong',money(Number(t.amount)||0),b,classify(t)==='income'?'remake-gain':classify(t)==='expense'?'remake-loss':'');}
     };filter.addEventListener('change',()=>{app.calendarTxnFilter=filter.value;limit=desktop?12:Infinity;draw();});draw();
   }
   return {panel,openApy,savings,today,calendar,apyValues,lines,paycheck,estimatePaycheck,debtCompare};

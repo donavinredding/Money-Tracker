@@ -1120,7 +1120,7 @@ class MoneyTrackerApp {
     <div style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-base); padding:0.75rem 0.9rem; border-radius:var(--radius-sm); border:1px solid var(--border-subtle); margin-bottom:0.5rem; gap:0.5rem;">
       <div style="min-width:0; flex:1;">
         <div style="font-weight:600; font-size:0.9rem;">${this.escapeHtml(tx.description)}</div>
-        <div style="font-size:0.75rem; color:var(--text-dim);">Due: ${this.escapeHtml(tx.date)}</div>
+        <div style="font-size:0.75rem; color:var(--text-dim);">Due: ${moneyDateLabel(tx.date)}</div>
       </div>
       <div style="display:flex; align-items:center; gap:0.5rem; flex-shrink:0;">
         <span class="mono" style="font-size:0.9rem; font-weight:700; color:var(--accent-negative);">$${Math.abs(tx.amount).toFixed(2)}</span>
@@ -1163,7 +1163,7 @@ class MoneyTrackerApp {
           </div>
           
           <p style="font-size:0.9rem; color:var(--text-main); margin-bottom:0.5rem; line-height:1.4;">
-            <strong>${this.escapeHtml(tx.description)}</strong> is due on <strong>${this.escapeHtml(tx.date)}</strong>.
+            <strong>${this.escapeHtml(tx.description)}</strong> is due on <strong>${moneyDateLabel(tx.date)}</strong>.
           </p>
           
           <div style="background:var(--bg-base); padding:1rem; border-radius:var(--radius-sm); margin-bottom:1rem;">
@@ -1521,10 +1521,6 @@ class MoneyTrackerApp {
         <div class="today-heading">
           <div><h1 class="remake-heading"><span class="remake-desktop-slot">Dashboard</span><span class="remake-mobile-slot">Today</span></h1>
           <p class="today-date remake-mobile-slot">${new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric'}).format(new Date())}</p></div>
-          <div class="today-quick-links remake-mobile-slot">
-            <button class="btn btn-sm" data-action="switchTab" data-tab="checking">Accounts</button>
-            <button class="btn btn-sm" data-action="switchTab" data-tab="forecaster">Forecaster</button>
-          </div>
         </div>
         <div id="dashHero"></div>
         <section class="card" id="upcomingBillsPreview" aria-label="Upcoming bills"></section>
@@ -1637,7 +1633,7 @@ class MoneyTrackerApp {
       <table id="checkingTable">
         <thead><tr>
           <th style="width:40px;"><input type="checkbox" id="checkingHeaderSelect" title="Select all"></th>
-          <th data-sort="date" style="width:120px;">Date ${this.sortArrow('date')}</th>
+          <th data-sort="date" style="width:132px;">Date ${this.sortArrow('date')}</th>
           <th data-sort="description" style="width:auto;">Description ${this.sortArrow('description')}</th>
           <th data-sort="category" style="width:200px;">Category ${this.sortArrow('category')}</th>
           <th class="hide-mobile" style="width:130px;">Flow</th>
@@ -2067,7 +2063,7 @@ class MoneyTrackerApp {
     if (isPending) {
       return `<tr data-tx-row="${this.escapeHtml(t.id)}">
       <td></td>
-      <td class="mono">${this.escapeHtml(t.date)}</td>
+      <td class="mono">${moneyDateLabel(t.date)}</td>
       <td>${dn}</td>
       <td><span style="font-size:0.75rem; color:var(--text-muted)">${this.escapeHtml(t.category || '—')}</span></td>
       <td><span style="font-size:0.75rem; color:var(--text-muted)">${flow}</span></td>
@@ -2081,7 +2077,7 @@ class MoneyTrackerApp {
     const catOpts = CATEGORIES.map(c => `<option value="${c}" ${t.category === c ? 'selected' : ''}>${c}</option>`).join('');
     return `<tr data-tx-row="${this.escapeHtml(t.id)}">
     <td><input type="checkbox" aria-label="Select ${this.escapeHtml(t.nickname || t.description || 'transaction')}" data-row-checkbox="${this.escapeHtml(t.id)}" ${this.selectedRows.has(t.id) ? 'checked' : ''}></td>
-    <td class="mono">${this.escapeHtml(t.date)}</td>
+    <td class="mono">${moneyDateLabel(t.date)}</td>
     <td>${dn}</td>
     <td title="Manually changing this will lock the row from auto-rules."><div class="cat-select-wrapper" style="--cat-bg:${colors.bg}; --cat-color:${colors.color}; --cat-border:${colors.border}; --cat-glow:${colors.glow};">
       <select class="cat-select" aria-label="Category for ${this.escapeHtml(t.nickname || t.description || 'transaction')}" data-tx-id="${this.escapeHtml(t.id)}">${catOpts}</select>
@@ -2166,7 +2162,7 @@ class MoneyTrackerApp {
     const items = this.getFilteredTransactions('SAVINGS').slice(0, 200);
     tbody.innerHTML = items.map(t => `
       <tr>
-        <td class="mono">${this.escapeHtml(t.date)}</td>
+        <td class="mono">${moneyDateLabel(t.date)}</td>
         <td>${this.escapeHtml(t.nickname || t.description)}</td>
         <td>${this.escapeHtml(t.category)}</td>
         <td class="mono" style="color:${t.amount < 0 ? 'var(--accent-negative)' : 'var(--accent-positive)'}">$${(parseFloat(t.amount) || 0).toFixed(2)}</td>
@@ -2312,8 +2308,7 @@ class MoneyTrackerApp {
       return;
     }
     const money = (cents) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format((cents || 0) / 100);
-    const date = (iso) => new Date(iso.includes('T') ? iso : iso + 'T12:00:00')
-      .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const date = iso => moneyDate(iso) ? moneyDateLabel(iso) : moneyDateFormat.format(new Date(iso));
     const tillPay = this.safeToSpendMode === 'paycheck' && plan.paycheck;
     const showDetails = !!el.querySelector('#paydayDetails')?.open;
     const heading = tillPay ? 'Before the next expected paycheck' : 'Over the next 7 calendar days';
@@ -3033,7 +3028,7 @@ class MoneyTrackerApp {
 
     drawer.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
-      <h3 style="font-size:1.1rem; font-weight:700;">Details for ${dateStr}</h3>
+      <h3 style="font-size:1.1rem; font-weight:700;">Details for ${moneyDateLabel(dateStr)}</h3>
       <button class="btn btn-sm" data-action="closeDrawer">Close</button>
     </div>
     <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:0.5rem; margin-bottom:1rem;">
@@ -4267,7 +4262,7 @@ class MoneyTrackerApp {
     const mn = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     for (let i = 0; i < pts.length; i += step) {
       const d = new Date(pts[i].date);
-      const lbl = range === 'year' ? mn[d.getMonth()] : `${d.getMonth() + 1}/${d.getDate()}`;
+      const lbl = range === 'year' ? mn[d.getMonth()] : moneyTickDate.format(d);
       ctx.fillText(lbl, pts[i].x, endY + 18);
     }
   }
@@ -4350,7 +4345,7 @@ class MoneyTrackerApp {
     const mn = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     for (let i = 0; i < pts.length; i += step) {
       const d = new Date(pts[i].date);
-      const lbl = range === 'year' ? mn[d.getMonth()] : `${d.getMonth() + 1}/${d.getDate()}`;
+      const lbl = range === 'year' ? mn[d.getMonth()] : moneyTickDate.format(d);
       ctx.fillText(lbl, pts[i].x, endY + 18);
     }
   }
@@ -4669,7 +4664,7 @@ class MoneyTrackerApp {
       lblFn = i => {
         const d = new Date(today);
         d.setDate(d.getDate() + i);
-        return `${d.getMonth() + 1}/${d.getDate()}`;
+        return moneyTickDate.format(d);
       };
     } else if (range === 'month') {
       num = 30;
@@ -4678,7 +4673,7 @@ class MoneyTrackerApp {
       lblFn = i => {
         const d = new Date(today);
         d.setDate(d.getDate() + i);
-        return `${d.getMonth() + 1}/${d.getDate()}`;
+        return moneyTickDate.format(d);
       };
     } else {
       num = 12;
@@ -5077,7 +5072,7 @@ class MoneyTrackerApp {
         more.className='btn btn-sm';more.type='button';
         const reveal=()=>{
           for(const t of plan.additions.slice(shown,shown+pageSize)){
-            node(list,'li',t.date+' · '+t.description+' · '+moneyUSD.format(t.amount)+' · '+
+            node(list,'li',moneyDateLabel(t.date)+' · '+t.description+' · '+moneyUSD.format(t.amount)+' · '+
               (t.account==='SAVINGS'?'Savings':'Checking'));
           }
           shown+=pageSize;
@@ -5098,7 +5093,7 @@ class MoneyTrackerApp {
         label.style.cssText='display:flex;gap:.55rem;align-items:flex-start;padding:.5rem 0;overflow-wrap:anywhere;';
         const input=node(label,'input');
         input.type='checkbox';input.checked=plan.keep.has(i);
-        node(label,'span',t.date+' · '+t.description+' · '+moneyUSD.format(t.amount)+' · '+(t.account==='SAVINGS'?'Savings':'Checking')+
+        node(label,'span',moneyDateLabel(t.date)+' · '+t.description+' · '+moneyUSD.format(t.amount)+' · '+(t.account==='SAVINGS'?'Savings':'Checking')+
           (t.bank===null?'':' · Bank balance '+moneyUSD.format(t.bank))+' · '+t.fileName);
         input.addEventListener('change',()=>{
           if(input.checked)plan.keep.add(i);else plan.keep.delete(i);
@@ -6691,7 +6686,7 @@ class MoneyTrackerApp {
         <div style="min-width:0; flex:1;">
           <div style="font-weight:600; font-size:0.85rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(t.nickname || t.description)}</div>
           <div style="font-size:0.7rem; color:var(--text-dim); margin-top:3px;">
-            <span class="mono">${this.escapeHtml(t.date)}</span>
+            <span class="mono">${moneyDateLabel(t.date)}</span>
             <span class="badge" style="font-size:0.6rem; background:${colors.bg}; color:${colors.color}; border:1px solid ${colors.border}; margin-left:6px;">${this.escapeHtml(t.category)}</span>
           </div>
         </div>
