@@ -28,7 +28,7 @@ const {chromium}=require('playwright');
   assert.match(await panel.locator('.mp-day-summary').innerText(),/Apr 12, 2027[\s\S]*Opening[\s\S]*Closing[\s\S]*Balance after/);
 
   // Test real pointer movement over the plot, not just firing input events.
-  const svg=panel.locator('.mp-plot svg');
+  const svg=panel.locator('.mp-graph-card .mp-plot svg');
   await svg.scrollIntoViewIfNeeded();
   const geo=await svg.evaluate(el=>{
     const m=el.getScreenCTM();const point=(x,y)=>new DOMPoint(x,y).matrixTransform(m);

@@ -78,7 +78,7 @@ assert.equal(E.group(E.simulate({...opts,openingCents:20000,events:extended}),'y
   assert.equal(await planner.getByRole('slider',{name:'Inspect forecast date'}).isDisabled(),true);
   assert.equal(await planner.getByRole('button',{name:'Day ›',exact:true}).isDisabled(),true);
   assert.equal(await planner.getByRole('button',{name:'Next activity',exact:true}).isDisabled(),true);
-  await planner.locator('.mp-plot svg').click();
+  await planner.locator('.mp-graph-card .mp-plot svg').click();
   for(const invalid of ['0','1.5','3661','']){
    await length.fill(invalid);
    await apply.click();

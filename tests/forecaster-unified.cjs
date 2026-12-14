@@ -33,7 +33,7 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
   await planner.locator('[data-calendar-section] > summary').click();
   const at=n=>planner.locator('[data-forecast-day="'+n+'"]').click();
   const day=()=>planner.locator('.mp-day-summary').innerText();
-  const path=()=>planner.locator('path.mp-series-plan').getAttribute('d');
+  const path=()=>planner.locator('.mp-graph-card path.mp-series-plan').getAttribute('d');
   await at(dates.d);
   assert.match(await day(),/Paycheck \(Raise\) · \$700\.00/);
   assert.match(await day(),/Internet \(Cheaper Internet\) · -\$80\.00/);

@@ -89,6 +89,12 @@ const ForecasterUI = (() => {
     return {label:String(loan.name||'Debt'),balanceCents:Math.round((Number(loan.balance)||0)*100),apr:Number(loan.rate)||0,requiredCents:Math.round(payment*100)};
   }
 
+  function cardTerms(card){
+    const promoCents=MoneyCards.cents(card.promo?.balance);
+    return {id:String(card.id),label:String(card.name||'Credit card'),balanceCents:MoneyCards.cents(card.regularBalance)+promoCents,
+      apr:Number(card.apr)||0,requiredCents:MoneyCards.cents(card.minimumPayment),
+      card:{dueDate:card.dueDate,promoCents,expires:card.promo?.expires,shareCents:MoneyCards.cents(card.promo?.plannedShare)}};
+  }
   const classicTypes=new Set(['custom','recurring','paycheck','bill','loan']);
   const classicRows=input=>Array.isArray(input)?input.filter(s=>s&&typeof s.id==='string'&&classicTypes.has(s.type||'custom')):[];
   function effectiveClassic(input){
@@ -176,6 +182,9 @@ const ForecasterUI = (() => {
     const loans=()=>Array.isArray(st.loans)?st.loans.filter(l=>l&&l.id!=null):[];
     let debtModel;
     const debtLinks=()=>sample?[]:debtModel.active;
+    const isCard=id=>!sample&&debtModel.byDebt.get(String(id))?.kind==='card';
+    const savedTerms=()=>sample?[samplePlans[1].debt].map(d=>({...d,id:'sample-car-debt'}))
+      :[...debtModel.byDebt.values()].map(d=>d.kind==='card'?cardTerms(d.record):{id:d.id,...debtTerms(d.record,app)});
     const loanLinks=()=>debtLinks().filter(link=>debtModel.byDebt.get(link.loanId)?.modelsPayoff);
     const projected=(normal,extra)=>typeof MoneyPayoff==='undefined'||!debtOn()||!loanLinks().length
       ?{events:normal,extras:extra,milestones:[],results:[],notes:[]}
@@ -343,8 +352,9 @@ const ForecasterUI = (() => {
           const tagged=(date,amount,term)=>({...debit(date,amount),afterIncome:!!after,...(term?.id&&term.id!=='manual'?{loanId:String(term.id)}:{})});
           scenarioEvents=dates.flatMap(d=>[...(primary?[tagged(d,primary,p.debt)]:[]),...(secondary?[tagged(d,secondary,p.debtSecond)]:[])]);
         }else scenarioEvents=dates.map(d=>({...debit(d,p.cents),afterIncome:!!after}));
+        if([p.debt,p.debtSecond].some(t=>t&&(t.card||isCard(t.id))))note=[note,'Card extras change Checking only. Use Debt snowball to compare card payoff and promo deadlines.'].filter(Boolean).join(' ');
         if(quoteDebt)debts=[{terms:p.debt,extraCents:primary},...(p.debtSecond&&secondary>0?[{terms:p.debtSecond,extraCents:secondary}]:[])].flatMap(({terms,extraCents})=>{
-          if(!terms||!extraCents||typeof MoneyDebt==='undefined')return [];
+          if(!terms||terms.card||isCard(terms.id)||!extraCents||typeof MoneyDebt==='undefined')return [];
           const quoteDates=repetition(p)?repeatedDates(p,startDate,addDays(addMonths(startDate,120),-1)):dates.filter(date=>date>=startDate);
           try{
             const quote=MoneyDebt.compare({...terms,asOfDate:startDate,firstPaymentDate:p.firstPaymentDate||undefined,
@@ -415,17 +425,25 @@ const ForecasterUI = (() => {
         if(k==='split'){field(fields,'Number of paychecks',num('count',d.count||2,{step:'1',min:'2',max:'16'}));}
         if(k==='delay'){field(fields,'Days later',num('count',d.count||7,{step:'1',min:'1',max:'60'}));}
         if(k==='debt'){
-          const loans=(st.loans||[]).filter(l=>l&&l.id!=null);
+          const saved=savedTerms().filter(d=>d.balanceCents>0);
           const termsGrid=(target,prefix,existing)=>{
             const group=add(target,'div','mp-form-grid');
-            const names=[['manual','Enter debt manually'],...loans.map(l=>[String(l.id),String(l.name||'Saved debt')])];
+            const names=[['manual','Enter debt manually'],...saved.map(d=>[d.id,d.label+(d.card?' (credit card)':'')])];
             const picker=field(group,prefix==='secondary'?'Second debt':'Car, home or credit card',select(prefix+'Source',names,existing?.id||'manual'));
             if(!picker.value)picker.value='manual';
             const nm=field(group,'Debt label',textInput(prefix+'Name',existing?.label,'e.g. Credit card'));
             const bal=field(group,'Principal balance ($)',num(prefix+'Balance',existing?.balanceCents!=null?existing.balanceCents/100:''));
             const rate=field(group,'Annual interest rate (%)',num(prefix+'Rate',existing?.apr??'',{step:'0.001',max:'100'}));
             const minimum=field(group,'Required principal & interest ($/month)',num(prefix+'Min',existing?.requiredCents!=null?existing.requiredCents/100:''));
-            picker.addEventListener('change',()=>{const loan=loans.find(l=>String(l.id)===picker.value);if(!loan)return;const t=debtTerms(loan,app);nm.value=t.label;bal.value=t.balanceCents/100;rate.value=t.apr;minimum.value=t.requiredCents/100;});
+            const tip=add(group,'p','mp-muted','For cards, this scenario adds cash outflows only. View card payoff and promo deadlines in Debt snowball.');
+            function sync(fill){
+              const term=saved.find(d=>d.id===picker.value);
+              const card=!!term?.card;
+              for(const input of [nm,bal,rate,minimum])input.closest('label').hidden=card;
+              tip.hidden=!card;
+              if(!card&&term&&fill){nm.value=term.label;bal.value=term.balanceCents/100;rate.value=term.apr;minimum.value=term.requiredCents/100;}
+            }
+            picker.addEventListener('change',()=>sync(true));sync(false);
           };
           const frequency=field(fields,'Extra payment frequency',select('frequency',[['once','One time'],['repeat','Repeat every…'],['payday','Each forecast payday']],['once','payday'].includes(d.frequency)?d.frequency:'repeat'));
           const rep=repeatEditor(fields);rep.hidden=frequency.value!=='repeat';
@@ -470,7 +488,7 @@ const ForecasterUI = (() => {
         }
         if(!valid(start)||start<core.startDate)return fail('Choose a start date today or later.');
         if(k!=='delay'&&!(amount>0))return fail('Enter a positive amount in dollars and cents.');
-        const plan={id:d.id||crypto.randomUUID(),name:value('name').trim().slice(0,64)||kinds.find(x=>x[0]===k)[1],kind:k,date:start,cents:amount||0,afterIncome:fd.has('after')};
+        const plan={id:d.id||(globalThis.crypto?.randomUUID?.()??'plan_'+Date.now().toString(36)),name:value('name').trim().slice(0,64)||kinds.find(x=>x[0]===k)[1],kind:k,date:start,cents:amount||0,afterIncome:fd.has('after')};
         if(k==='delay'||k==='split'){
           const count=Number(value('count')), min=k==='split'?2:1,max=k==='split'?16:60;
           if(!Number.isInteger(count)||count<min||count>max)return fail('Enter a whole number from '+min+' to '+max+'.');
@@ -485,6 +503,8 @@ const ForecasterUI = (() => {
         }
         if(k==='debt'){
           const read=p=>{
+            const saved=savedTerms().find(t=>t.id===value(p+'Source'));
+            if(saved?.card)return {id:saved.id,label:saved.label,card:true};
             const balanceCents=cash(value(p+'Balance')),requiredCents=cash(value(p+'Min')),apr=Number(value(p+'Rate'));
             if(!(balanceCents>0)||!(requiredCents>0)||!value(p+'Rate')||!Number.isFinite(apr)||apr<0||apr>100)return null;
             return {id:value(p+'Source'),label:value(p+'Name').trim()||'Debt',balanceCents,requiredCents,apr};
@@ -748,7 +768,7 @@ const ForecasterUI = (() => {
         add(card,'p','mp-muted',earliest?'Earliest date that fits: '+labelDate(earliest):'No date fits this buffer in the selected window.');
       }
       if(p.kind==='debt'){
-        if(!debts.length)add(card,'p','mp-muted','No payoff estimate available for these inputs.');
+        if(!debts.length&&![p.debt,p.debtSecond].some(t=>t&&(t.card||isCard(t.id))))add(card,'p','mp-muted','No payoff estimate available for these inputs.');
         for(const {quote,terms,extraCents} of debts){
           if(loanLinks().some(l=>l.loanId===String(terms.id))){add(card,'p','mp-muted',terms.label+' uses the linked monthly payment. See Estimated final payments.');continue;}
           const {baseline,plan}=quote;
@@ -993,14 +1013,8 @@ const ForecasterUI = (() => {
         const debts=sample
           ?[{id:'demo-car',label:'Sample first car',balanceCents:400000,apr:6,requiredCents:30000},
             {id:'demo-other-car',label:'Sample second car',balanceCents:900000,apr:7,requiredCents:40000}]
-          :loans().map(l=>({id:String(l.id),...debtTerms(l,app)})).filter(l=>l.balanceCents>0);
-        const before = root.lastElementChild;
+          :savedTerms().filter(d=>d.balanceCents>0);
         MoneySnowball.render(root,debts,sample?demoSnowball:snowballState,rangeStart());
-        const snowball = root.lastElementChild;
-        if (!sample && st.creditCards?.length && snowball !== before && snowball.matches('.mp-snowball')) {
-          const note = el('p','mp-muted','Credit cards with separate balance tracking have their own payoff estimates in Debt Payoff. They are not included in this loan snowball.');
-          snowball.insertBefore(note, snowball.firstElementChild.nextSibling);
-        }
       }
       if(pane)root.append(pane);
       if(active){

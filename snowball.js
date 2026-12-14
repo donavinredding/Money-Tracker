@@ -8,40 +8,74 @@
     return value;
   },0);
   const cents=n=>Number.isSafeInteger(n)&&n>=0;
-  function compare(debts,extraCents,maxMonths=MAX_MONTHS){
+  const validDay=s=>/^\d{4}-\d\d-\d\d$/.test(s||'') && Number.isFinite(Date.parse(s+'T00:00:00Z')) &&
+    new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
+  function compare(debts,extraCents,maxMonths=MAX_MONTHS,first=null){
     if(!Array.isArray(debts)||!debts.length||!cents(extraCents)||!Number.isInteger(maxMonths)||maxMonths<1||maxMonths>MAX_MONTHS)
       throw new RangeError('Choose at least one debt and a valid monthly extra amount.');
-    if(new Set(debts.map(d=>d.id)).size!==debts.length||debts.some(d=>!cents(d.balanceCents)||!cents(d.requiredCents)||d.requiredCents<=0||!Number.isFinite(d.apr)||d.apr<0||d.apr>100))
+    if(new Set(debts.map(d=>d.id)).size!==debts.length||debts.some(d=>!cents(d.balanceCents)||!cents(d.requiredCents)||(!d.requiredCents&&!d.card)||!Number.isFinite(d.apr)||d.apr<0||d.apr>100))
       throw new RangeError('Check each selected debt’s saved balance, APR, and monthly payment.');
+    if(debts.some(d=>d.card&&(!validDay(first+'-01')||!validDay(d.card.dueDate)||!cents(d.card.promoCents)||d.card.promoCents>d.balanceCents||
+      !cents(d.card.shareCents)||d.card.promoCents>0&&!validDay(d.card.expires))))
+      throw new RangeError('Update the selected card’s statement and promo dates in Debt Payoff.');
     const start=debts.filter(d=>d.balanceCents>0);
     const budget=sum(start,d=>d.requiredCents)+extraCents;
     if(!cents(budget))throw new RangeError('The monthly budget is too large.');
+    if(!budget&&start.length)throw new RangeError('Add a monthly extra amount to estimate debts with no minimum payment.');
+    const day=(d,period)=>{
+      if(!d.card)return period+'-01';
+      const [y,m]=period.split('-').map(Number);
+      const end=new Date(Date.UTC(y,m,0)).getUTCDate();
+      return period+'-'+String(Math.min(end,Number(d.card.dueDate.slice(-2)))).padStart(2,'0');
+    };
     function run(snowball){
-      const accounts=start.map(d=>({...d,remaining:d.balanceCents,monthPaid:null}));
+      const accounts=start.map(d=>({...d,regular:d.balanceCents-(d.card?.promoCents||0),promo:d.card?.promoCents||0,
+        remaining:d.balanceCents,monthPaid:null,promoPaid:null}));
       const months=[{remaining:sum(accounts,d=>d.remaining),payments:[]}];
-      let interestTotal=0;
+      let interestTotal=0,stop=null;
+      const warning=d=>({label:d.label,expires:d.card.expires,remaining:d.promo});
       for(let month=1;month<=maxMonths&&months.at(-1).remaining>0;month++){
-        const payments=accounts.filter(d=>d.remaining>0).map(d=>{
-          const interest=Math.round(d.remaining*d.apr/1200);
+        const period=first?dateAt(first,month-1).toISOString().slice(0,7):null;
+        const expired=accounts.find(d=>d.promo>0&&day(d,period)>=d.card.expires);
+        if(expired){stop=warning(expired);break;}
+        const due=accounts.filter(d=>d.remaining>0&&(!d.card||day(d,period)>=d.card.dueDate));
+        const promoPaidThisMonth=new Map();
+        function pay(d,available){
+          const used=Math.min(d.remaining,available);
+          // Apply the saved promo share once per cycle, capped by the actual
+          // budget. Remaining dollars go to regular purchases first.
+          const already=promoPaidThisMonth.get(d.id)||0;
+          const reserve=Math.min(d.promo,used,Math.max(0,(d.card?.shareCents||0)-already));
+          const regularPaid=Math.min(d.regular,used-reserve);
+          const promoPaid=used-regularPaid;
+          d.regular-=regularPaid;d.promo-=promoPaid;d.remaining-=used;
+          promoPaidThisMonth.set(d.id,already+promoPaid);
+          if(promoPaid&&!d.promo&&d.promoPaid===null)d.promoPaid=month;
+          return used;
+        }
+        const payments=due.map(d=>{
+          const interest=Math.round(d.regular*d.apr/1200);
+          d.regular=sum([d.regular,interest],n=>n);
           d.remaining=sum([d.remaining,interest],n=>n);
-          const regular=Math.min(d.requiredCents,d.remaining);
-          d.remaining-=regular;
+          const regular=pay(d,d.requiredCents);
           return {id:d.id,regular,interest,extra:0};
         });
-        let pool=snowball?budget-sum(payments,p=>p.regular):0;
-        for(const payment of payments){
-          const debt=accounts.find(d=>d.id===payment.id);
-          payment.extra=Math.min(debt.remaining,pool);
-          debt.remaining-=payment.extra;
+        const reserve=sum(accounts.filter(d=>d.remaining>0&&d.card&&day(d,period)<d.card.dueDate),d=>d.requiredCents);
+        let pool=snowball?budget-sum(payments,p=>p.regular)-reserve:0;
+        for(const [i,payment] of payments.entries()){
+          const debt=due[i];
+          payment.extra=pay(debt,pool);
           pool-=payment.extra;
           if(!debt.remaining)debt.monthPaid=month;
           payment.total=payment.regular+payment.extra;
         }
         interestTotal=sum([interestTotal,...payments.map(p=>p.interest)],n=>n);
         months.push({payments,remaining:sum(accounts,d=>d.remaining)});
-        if(!snowball&&accounts.every(d=>d.remaining===0||Math.round(d.remaining*d.apr/1200)>=d.requiredCents))break;
+        const missed=accounts.find(d=>d.promo>0&&d.card.expires.slice(0,7)===period);
+        if(missed){stop=warning(missed);break;}
+        if(!snowball&&accounts.every(d=>d.remaining===0||!d.promo&&(!d.card||day(d,period)>=d.card.dueDate)&&Math.round(d.regular*d.apr/1200)>=d.requiredCents))break;
       }
-      return {months,accounts,paidIn:months.at(-1).remaining===0?months.length-1:null,interestTotal};
+      return {months,accounts,paidIn:months.at(-1).remaining===0?months.length-1:null,interestTotal,stop};
     }
     return {base:run(false),snowball:run(true),budget};
   }
@@ -68,10 +102,13 @@
     panel.addEventListener('toggle',()=>{state.open=panel.open;});
     const area=add(panel,'div','mp-snow-body');
     if(!debts.length){
-      add(area,'p','mp-muted','Add a loan with a balance and monthly payment in Tools → Debt Payoff to compare it here.');
+      add(area,'p','mp-muted','Add a loan or credit card with a balance and payment in Tools → Debt Payoff to compare it here.');
       return;
     }
-    if(!state.order)state.order=debts.filter(d=>d.requiredCents>0).slice().sort((a,b)=>a.balanceCents-b.balanceCents).slice(0,2).map(d=>d.id);
+    if(!state.order){
+      const fixed=debts.filter(d=>!d.card&&d.requiredCents>0);
+      state.order=(fixed.length?fixed:debts.filter(d=>d.card)).slice().sort((a,b)=>a.balanceCents-b.balanceCents).slice(0,2).map(d=>d.id);
+    }
     state.order=state.order.filter(id=>debts.some(d=>d.id===id));
     state.extra??='200';state.first??=dateAt(today,1).toISOString().slice(0,7);
     add(area,'p','mp-muted','Keep paying the minimums. When one debt ends, roll its payment into the next one.');
@@ -95,9 +132,9 @@
       state.extra=amount.value;state.first=first.value;state.selectedMonth=null;update();
     });
     for(const d of debts){
-      const label=add(options,'label','mp-toggle');const tick=add(label,'input');tick.type='checkbox';tick.checked=state.order.includes(d.id);tick.disabled=d.requiredCents<=0;
+      const label=add(options,'label','mp-toggle');const tick=add(label,'input');tick.type='checkbox';tick.checked=state.order.includes(d.id);tick.disabled=d.requiredCents<=0&&!d.card;
       tick.setAttribute('aria-label',d.label);
-      add(label,'span','',d.label+(tick.disabled?' (needs monthly payment)':''));
+      add(label,'span','',d.label+(tick.disabled?' (needs monthly payment)':d.card?.promoCents?' (promo card)':d.card?' (card)':''));
       tick.addEventListener('change',()=>{
         state.order=state.order.filter(id=>id!==d.id);
         if(tick.checked)state.order.push(d.id);
@@ -126,10 +163,10 @@
       }
       if(focusKey)orderPanel.querySelector('[data-snow-order="'+focusKey+'"]')?.focus();
       let model;
-      try{model=compare(selected,Math.round(Number(state.extra)*100));}
+      try{model=compare(selected,Math.round(Number(state.extra)*100),MAX_MONTHS,state.first);}
       catch(e){add(result,'p','mp-warn',e.message);return;}
       const {base,snowball,budget}=model;
-      const title=add(result,'h3','',snowball.paidIn!==null?'Debt-free in '+monthsText(snowball.paidIn):'Not paid off within 50 years');
+      const title=add(result,'h3','',snowball.paidIn!==null?'Debt-free in '+monthsText(snowball.paidIn):snowball.stop?'Estimate stops at a promo deadline':'Not paid off within 50 years');
       title.setAttribute('aria-live','polite');
       const estimate=snowball.paidIn? 'Estimated '+monthAt(state.first,snowball.paidIn)+' · ': '';
       add(result,'p','mp-muted',estimate+money(budget)+' total monthly debt budget');
@@ -138,7 +175,14 @@
         const interest=base.interestTotal-snowball.interestTotal;
         if(saved||interest)add(result,'p','mp-gain',(saved?monthsText(saved)+' sooner':'Same payoff month')+' · '+money(interest)+' less interest than minimums only');
         else add(result,'p','mp-muted','Same payoff month and interest as minimums only.');
-      }else if(base.paidIn===null)add(result,'p','mp-warn','Minimum payments alone don’t pay off every selected debt within the estimate.');
+      }else if(base.paidIn===null&&!base.stop)add(result,'p','mp-warn','Minimum payments alone don’t pay off every selected debt within the estimate.');
+      const fullDate=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+      const warning=(series,label)=>{
+        if(!series.stop)return;
+        const st=series.stop;
+        add(result,'p','mp-warn',label+': '+st.label+' has '+money(st.remaining)+' in promo balance at the '+fullDate.format(new Date(st.expires+'T00:00:00Z'))+' deadline. Deferred interest may be charged; the graph stops instead of guessing that charge.');
+      };
+      warning(snowball,'Snowball');warning(base,'Minimums only');
       drawChart(result,model,state,selected);
       add(result,'h3','','Payoff and rollover');
       const steps=add(result,'ol','mp-snow-steps');
@@ -147,7 +191,8 @@
         const row=add(steps,'li','mp-snow-step');
         add(row,'strong','',debt.label+' · '+(debt.monthPaid?monthAt(state.first,debt.monthPaid)+' ('+monthsText(debt.monthPaid)+')':'Not paid off in this estimate'));
         const normal=base.accounts.find(d=>d.id===debt.id);
-        add(row,'p','mp-muted',normal.monthPaid?'Minimum only: '+monthAt(state.first,normal.monthPaid)+' ('+monthsText(normal.monthPaid)+')':'Minimum only: no estimated payoff within 50 years.');
+        add(row,'p','mp-muted',normal.monthPaid?'Minimum only: '+monthAt(state.first,normal.monthPaid)+' ('+monthsText(normal.monthPaid)+')':'Minimum only: no payoff in this estimate.');
+        if(debt.promoPaid)add(row,'p','mp-muted','Promo paid off: '+monthAt(state.first,debt.promoPaid)+'.');
         if(!debt.monthPaid)continue;
         const left=ordered.filter(d=>d.monthPaid===null||d.monthPaid>debt.monthPaid);
         if(left.length){
@@ -156,7 +201,8 @@
           add(row,'p','mp-gain',money(debt.requiredCents)+'/mo freed for the remaining debts'+(target?' · '+money(next.total)+' to '+target.label+' next month':'')+'.');
         }else add(row,'p','mp-muted','All selected debts are paid off by this month.');
       }
-      add(result,'p','mp-muted','Uses saved balances, fixed APRs and principal-and-interest payments. No escrow, new charges, fees or daily interest. This estimate doesn’t change your Checking forecast, saved debts, or actual payments.');
+      add(result,'p','mp-muted','Uses saved balances and minimum payments. No escrow, new charges, fees or daily interest. This estimate doesn’t change your Checking forecast or actual payments.');
+      if(selected.some(d=>d.card))add(result,'p','mp-muted','Cards use the statement due day. The saved promo share is applied first, up to what is paid on the card; the rest goes to regular purchases first. With no saved share, regular purchases come first. Your issuer may split payments differently.');
     }
     update();
   }
@@ -243,7 +289,7 @@
       const payoff=markers.find(entry=>entry.m===i);
       const a=rowValue(base,i),b=rowValue(snowball,i);
       const payments=snowball.months[i]?.payments.filter(p=>p.extra>0)||[];
-      summary.textContent=when+(payoff?' · Paid off: '+payoff.names:'')+' · Minimums: '+(a===null?'not estimated':money(a))+' · Snowball: '+money(b)
+      summary.textContent=when+(payoff?' · Paid off: '+payoff.names:'')+' · Minimums: '+(a===null?'not estimated':money(a))+' · Snowball: '+(b===null?'not estimated':money(b))
         +(payments.length?' · Extra to '+payments.map(p=>debts.find(d=>d.id===p.id).label+' '+money(p.extra)).join(', '):'');
     }
     slider.addEventListener('input',()=>inspect(Number(slider.value)));

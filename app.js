@@ -3598,7 +3598,7 @@ class MoneyTrackerApp {
           </div>` : this.creditCardEstimateHTML(c, today)}
       </article>`).join('') + (cards.length ? `
         <p class="mt-card-note">Card estimates assume no new charges, a steady payment, monthly interest and the split you enter. Your issuer may split payments differently. Update the balances from each statement; a checking CSV can’t tell how the card applied your payment.</p>
-        <p class="mt-card-note">Cards are tracked separately from the loan snowball. For Checking, link the card to its existing monthly payment in Forecaster. Saving a card here doesn’t create a new bill.</p>` : '');
+        <p class="mt-card-note">Compare this card with your loans in Forecaster → Debt snowball. For Checking, link the card to its existing monthly payment in Forecaster. Saving a card here doesn’t create a new bill.</p>` : '');
   }
 
   openCreditCardEditor(btn) {
