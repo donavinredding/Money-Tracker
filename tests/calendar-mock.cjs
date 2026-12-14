@@ -74,9 +74,17 @@ const pendingItems = [
         for(const n of nav)assert.equal(n.label,n.icon);
         assert.notEqual(nav.find(n=>n.current).label,nav.find(n=>!n.current).label);
       }
-      const detail=page.locator('.calendar-chart-detail');
+      const detail=page.locator('.calendar-chart-popup');
       assert.equal(await detail.isVisible(),false);
       await chart.scrollIntoViewIfNeeded();
+      const posBefore=await page.locator('.desktop-calendar-activity').evaluate(node=>node.offsetTop);
+      const assertAttached=async()=>{
+        const [pop,plot]=await Promise.all([detail.boundingBox(),chart.boundingBox()]);
+        const dot=await chart.locator('.calendar-chart-dot:visible').boundingBox();
+        assert.ok(pop.x >= plot.x && pop.x+pop.width <= plot.x+plot.width+1,'popup stays in the chart width');
+        assert.ok(dot.x >= pop.x-4 && dot.x <= pop.x+pop.width+4,'popup stays near the selected dot horizontally');
+        assert.ok(Math.min(Math.abs(dot.y-(pop.y+pop.height)),Math.abs(pop.y-(dot.y+dot.height)))<=14,'popup stays near the selected dot vertically');
+      };
       const tapDate=async(day, y)=>{
         const position=await chart.evaluate((svg,{day,y})=>{
           const p=new DOMPoint(60+day*291/31,y).matrixTransform(svg.getScreenCTM());
@@ -86,16 +94,22 @@ const pendingItems = [
         else await page.mouse.click(...position);
       };
       await tapDate(10,110);
-      assert.match(await detail.innerText(),/Dec 10, 2026.*Posted net -\$150\.00/s);
+      assert.match(await detail.innerText(),/Dec 10.*Posted net\s+-\$150\.00/s);
       await tapDate(18,13);
-      assert.match(await detail.innerText(),/Dec 18, 2026.*Expected net \+\$1,640\.00/s);
+      assert.match(await detail.innerText(),/Dec 18.*Expected net\s+\+\$1,640\.00/s);
       assert.equal(await chart.locator('.calendar-chart-dot.expected').isVisible(),true);
+      await assertAttached();
+      assert.equal(await page.locator('.desktop-calendar-activity').evaluate(node=>node.offsetTop),posBefore,'popup does not move transactions');
+      await page.keyboard.press('Escape');
+      assert.equal(await detail.isVisible(),false);
+      await tapDate(18,13);
       await chart.focus();await page.keyboard.press('ArrowLeft');
-      assert.match(await detail.innerText(),/Dec 17, 2026/);
+      assert.match(await detail.innerText(),/Dec 17/);
       await page.keyboard.press('Home');
-      assert.match(await detail.innerText(),/Dec 1, 2026.*Posted net \$0\.00/s);
+      assert.match(await detail.innerText(),/Dec 1.*Posted net\s+\$0\.00/s);
       await page.keyboard.press('End');
-      assert.match(await detail.innerText(),/Dec 31, 2026/);
+      assert.match(await detail.innerText(),/Dec 31/);
+      await assertAttached();
       await page.getByRole('button',{name:'View day details for Dec 31, 2026'}).click();
       await page.getByRole('heading',{name:'Details for Dec 31, 2026'}).waitFor();
       await page.goBack();

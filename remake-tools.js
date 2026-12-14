@@ -334,51 +334,71 @@ const TrackerRemake = (() => {
     const cursorParts=[cursor,postedDot,expectedDot];
     const showPart=(node,on)=>node.style.display=on?'':'none';
     cursorParts.forEach(node=>showPart(node,false));
-    parent.append(svg);
+    const frame=el('div',null,parent,'calendar-chart-frame');
+    frame.append(svg);
+    const popup=el('div',null,frame,'calendar-chart-popup');
+    popup.hidden=true;
+    const popupHead=el('div',null,popup,'calendar-chart-popup-head');
+    const dateNode=el('strong',null,popupHead);
+    const dayButton=btn(popupHead,'View day',()=>onOpenDay(dateFor(selected)));
+    const net=el('div',null,popup,'calendar-chart-popup-net');
+    const labelNode=el('span',null,net);
+    const amountNode=el('strong',null,net);
     const legend=el('div',null,parent,'calendar-cash-legend');
     el('span','Posted',legend,'calendar-key-posted');
     if(!model.past)el('span','Expected',legend,'calendar-key-expected');
-    const hint=el('p','Tap or click the chart to see a day’s cash flow. Use arrow keys when focused.',parent,'calendar-chart-hint');
+    const hint=el('p','Select a point to see its date and net cash flow.',parent,'calendar-chart-hint');
     hint.id='calendar-chart-hint';
-    const detail=el('div',null,parent,'calendar-chart-detail');
-    detail.hidden=true;
-    const results=el('div',null,detail);
-    results.setAttribute('aria-live','polite');
-    const dateNode=el('strong',null,results,'calendar-chart-date');
-    const postedNode=el('span',null,results);
-    const expectedNode=el('span',null,results);
-    const dayButton=btn(detail,'View day',()=>onOpenDay(dateFor(selected)));
     const dateFor=day=>prefix+'-'+String(day).padStart(2,'0');
     const postedByDay=new Map(model.actual), expectedByDay=new Map(model.expected);
     const fmt=cents=>(cents>0?'+':'')+money(cents/100);
-    let selected=Math.max(1,model.postedUntil);
-    function selectDay(day, reveal) {
+    let selected=Math.max(1,model.postedUntil), selectedSeries='posted';
+    function hidePopup(){
+      popup.hidden=true;
+      cursorParts.forEach(node=>showPart(node,false));
+    }
+    function selectDay(day, reveal, pointerY) {
       selected=Math.min(days,Math.max(1,day));
-      const iso=dateFor(selected), date=moneyDateLabel(iso), pos=x(selected);
+      const date=moneyDateLabel(dateFor(selected)), pos=x(selected);
       const posted=postedByDay.get(selected), expected=expectedByDay.get(selected);
-      const postedText=posted==null?'':'Posted net '+fmt(posted);
-      const expectedText=expected==null?'':'Expected net '+fmt(expected);
+      if(posted==null)selectedSeries='expected';
+      else if(expected==null)selectedSeries='posted';
+      else if(pointerY!=null) selectedSeries=Math.abs(pointerY-y(expected/100))<Math.abs(pointerY-y(posted/100))?'expected':'posted';
+      const value=selectedSeries==='posted'?posted:expected;
+      const label=selectedSeries==='posted'?'Posted net':'Expected net';
       svg.setAttribute('aria-valuenow',String(selected));
-      svg.setAttribute('aria-valuetext',[date,postedText,expectedText].filter(Boolean).join('. '));
+      svg.setAttribute('aria-valuetext',[date,label+' '+fmt(value)].join('. '));
       if(!reveal)return;
-      detail.hidden=false;
-      dateNode.textContent=date;
-      postedNode.textContent=postedText;postedNode.hidden=!postedText;
-      expectedNode.textContent=expectedText;expectedNode.hidden=!expectedText;
+      const vertical=y(value/100), dot=selectedSeries==='posted'?postedDot:expectedDot;
+      popup.hidden=false;
+      popup.dataset.series=selectedSeries;
+      popup.dataset.side=vertical>h*.49?'above':'below';
+      popup.style.setProperty('--point-x',100*pos/w+'%');
+      popup.style.setProperty('--point-y',100*vertical/h+'%');
+      dateNode.textContent=date.split(',')[0];
+      labelNode.textContent=label;
+      amountNode.textContent=fmt(value);
       dayButton.setAttribute('aria-label','View day details for '+date);
       cursor.setAttribute('x1',pos);cursor.setAttribute('x2',pos);
-      showPart(cursor,true);
-      for(const [node,value] of [[postedDot,posted],[expectedDot,expected]]) {
-        showPart(node,value!=null);
-        if(value!=null){node.setAttribute('cx',pos);node.setAttribute('cy',y(value/100));}
-      }
+      cursorParts.forEach(node=>showPart(node,node===cursor||node===dot));
+      dot.setAttribute('cx',pos);dot.setAttribute('cy',vertical);
     }
     selectDay(selected,false);
+    frame.addEventListener('focusout',event=>{
+      if(!frame.contains(event.relatedTarget))hidePopup();
+    });
+    frame.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&!popup.hidden){
+        event.preventDefault();event.stopPropagation();
+        svg.focus({preventScroll:true});hidePopup();
+      }
+    });
     svg.addEventListener('click',event=>{
       const matrix=svg.getScreenCTM();if(!matrix)return;
       const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
-      if(point.x<l-5||point.x>w-r+5||point.y<t-8||point.y>h-b+8)return;
-      selectDay(Math.round((point.x-l)*days/(w-l-r)),true);
+      if(point.x<l-5||point.x>w-r+5||point.y<t-8||point.y>h-b+8){hidePopup();return;}
+      svg.focus({preventScroll:true});
+      selectDay(Math.round((point.x-l)*days/(w-l-r)),true,point.y);
     });
     svg.addEventListener('keydown',event=>{
       let day;

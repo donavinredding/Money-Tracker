@@ -258,10 +258,28 @@
 .calendar-chart-dot.posted { fill:var(--accent-primary); }
 .calendar-chart-dot.expected { fill:#d3bdfd; }
 .calendar-chart-hint { color:var(--text-muted);font-size:.75rem;margin:.42rem 0 0; }
-.calendar-chart-detail { display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap;border-top:1px solid var(--border-subtle);padding-top:.45rem;margin-top:.5rem; }
-.calendar-chart-detail[hidden],.calendar-chart-detail span[hidden] { display:none; }
-.calendar-chart-detail :is(strong,span) { display:block;font-size:.82rem; }
-.calendar-chart-detail .btn { min-height:40px; }
+/* The SVG is 360 × 156; use the same aspect ratio and avoid letterboxing.
+   That keeps the HTML popup attached to the data point when the chart resizes. */
+.calendar-chart-frame { position:relative;width:100%;max-width:553px;margin:.2rem auto; }
+.calendar-chart-frame .calendar-cash-chart { margin:0;max-height:none; }
+.calendar-chart-popup {
+  --popup-width:min(11rem,calc(100% - .5rem));
+  --popup-series:var(--accent-primary);
+  position:absolute;z-index:2;box-sizing:border-box;width:var(--popup-width);pointer-events:none;
+  left:clamp(calc(var(--popup-width)/2 + .25rem),var(--point-x),calc(100% - var(--popup-width)/2 - .25rem));
+  top:var(--point-y);transform:translate(-50%,8px);
+  padding:.25rem .48rem .42rem;border:1px solid var(--popup-series);
+  border-radius:9px;background:#111b2a;color:#f0f2f8;box-shadow:0 4px 14px #0008;
+}
+.calendar-chart-popup[hidden] { display:none; }
+.calendar-chart-popup[data-side="above"] { transform:translate(-50%,calc(-100% - 8px)); }
+.calendar-chart-popup[data-series="expected"] { --popup-series:#d3bdfd; }
+.calendar-chart-popup-head,.calendar-chart-popup-net { display:flex;align-items:center;justify-content:space-between;gap:.25rem; }
+.calendar-chart-popup-head { font-size:.81rem; }
+.calendar-chart-popup-head .btn { pointer-events:auto;min-height:32px;font-size:.69rem;padding:.1rem .25rem;border:0;background:transparent;color:var(--popup-series);text-decoration:underline;white-space:nowrap; }
+.calendar-chart-popup-net { font-size:.73rem;font-variant-numeric:tabular-nums; }
+.calendar-chart-popup-net > span { color:#c5cbd9;flex:none; }
+.calendar-chart-popup-net > strong { font-size:.84rem;overflow-wrap:anywhere;text-align:right; }
 @media(max-width:849px){
   #tabStrip > .tab-btn { --rail-tab-color:var(--text-muted);transition:background-color .15s; }
   #tabStrip > .tab-btn[aria-current="page"] { --rail-tab-color:var(--accent-primary); }
