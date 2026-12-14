@@ -7,7 +7,8 @@ const ForecasterUI = (() => {
   const selections = new WeakMap();
   const monthTick=new Intl.DateTimeFormat('en-US',{month:'short',year:'2-digit',timeZone:'UTC'});
   const groupTick=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
-  const spans=[['week','Week'],['month','Month'],['year','Year'],['three','3 years']];
+  const rangeSelections = new WeakMap();
+  const rangeMax={days:3660,weeks:522,months:120,years:10};
   const debtMatcher=/\b(mortgage|mtg|loan|credit[ -]?card|car payment|vehicle payment|debt payment)\b/i;
   const exclusions=/\b(insurance|escrow only|property tax|refund|reimbursement)\b/i;
   const debtKey=e=>e.groupId?'group:'+e.groupId:'label:'+String(e.description||e.label||'').trim().toLowerCase();
@@ -42,6 +43,10 @@ const ForecasterUI = (() => {
   const classicAdd=[['classic-paycheck','Change an existing paycheck'],['classic-bill','Change an existing bill'],['classic-custom','Monthly estimate only'],['classic-loan','Hypothetical regular loan payment']];
   const dayGap=(later,earlier)=>(Date.parse(later+'T00:00:00Z')-Date.parse(earlier+'T00:00:00Z'))/86400000;
   const monthGap=(a,b)=>(Number(a.slice(0,4))-Number(b.slice(0,4)))*12+Number(a.slice(5,7))-Number(b.slice(5,7));
+  const rangeEnd=(start,{count,unit})=>unit==='days'||unit==='weeks'
+    ?addDays(start,count*(unit==='weeks'?7:1)-1)
+    :addDays(addMonths(start,count*(unit==='years'?12:1)),-1);
+  const groupByLength=length=>length<=14?'day':length<=93?'week':length<=731?'month':'year';
   function repetition(p){
     if(p.kind==='debt'&&p.frequency!=='monthly'&&p.frequency!=='repeat'||p.kind==='income'&&p.frequency==='once'||!['monthly','income','debt'].includes(p.kind))return null;
     const rule=p.repeat||{}, count=Number(rule.every);
@@ -155,7 +160,8 @@ const ForecasterUI = (() => {
   function mount(root,app){
     const st=app.state;
     const monthly=document.getElementById('forecasterMonthlyTemplate')?.content.firstElementChild?.cloneNode(true);
-    let grain='week',range='month',sample=false,includePay=true,includeDebt=true,sampleDebt=true,highlight=null;
+    let {range={count:1,unit:'months'},grain='week'}=rangeSelections.get(st)||{};
+    let sample=false,includePay=true,includeDebt=true,sampleDebt=true,highlight=null;
     let draft=null, preview=null, focusDate=null, month=null;
     let savedOpen=false, settingsOpen=false, tableOpen=false, debtOpen=false, linksOpen=false;
     if(!selections.has(st))selections.set(st,new Set());
@@ -176,6 +182,30 @@ const ForecasterUI = (() => {
     const limit=(date,ctx)=>date<ctx.startDate?ctx.startDate:date>ctx.endDate?ctx.endDate:date;
     const sourceDay=today();
     const demoDay='2027-04-06';
+    const rangeStart=()=>sample?demoDay:sourceDay;
+    const showYear=()=>rangeStart().slice(0,4)!==rangeEnd(rangeStart(),range).slice(0,4);
+    function setRange(count,unit){
+      range={count,unit};
+      grain=groupByLength(dayGap(rangeEnd(rangeStart(),range),rangeStart())+1);
+      rangeSelections.set(st,{range,grain});
+    }
+    function rangeControls(parent,cfg){
+      const form=add(parent,'form','mp-range-form');
+      form.setAttribute('aria-label','Forecast range');
+      const count=field(form,'Forecast length',num('rangeCount',range.count,{min:1,max:rangeMax[range.unit],step:'1'}));
+      count.required=true;count.inputMode='numeric';
+      const unit=field(form,'Unit',select('rangeUnit',units,range.unit));
+      unit.setAttribute('aria-label','Forecast unit');
+      const apply=add(form,'button','btn','Apply range');apply.type='submit';apply.dataset.applyRange='yes';
+      unit.addEventListener('change',()=>{count.max=rangeMax[unit.value];});
+      form.addEventListener('submit',e=>{
+        e.preventDefault();
+        if(!count.validity.valid)return;
+        setRange(count.valueAsNumber,unit.value);
+        if(focusDate>rangeEnd(cfg.startDate,range))touchDate(rangeEnd(cfg.startDate,range));
+        paint();focus('[data-apply-range]');
+      });
+    }
     const sampleEvents=[
       {date:'2027-04-09',cents:-28000,label:'Upcoming bills',kind:'expense',certainty:'planned'},
       {date:'2027-04-12',cents:70000,label:'Expected payday',kind:'income',certainty:'estimated',isPaycheck:true},
@@ -189,7 +219,7 @@ const ForecasterUI = (() => {
     const baseBuffer=()=>sample?10000:Math.max(0,safeNumber(st.planningBufferCents,10000));
     const core=(long=false)=>{
       const startDate=sample?demoDay:sourceDay;
-      const endDate=long?addDays(addMonths(startDate,120),-1):range==='week'?addDays(startDate,6):addDays(addMonths(startDate,range==='month'?1:range==='year'?12:36),-1);
+      const endDate=rangeEnd(startDate,long?{count:10,unit:'years'}:range);
       const posted=sample?[]:app.getOrderedLedger('CHECKING').filter(t=>!['pending','estimated','planned','scheduled'].includes(String(t.status||'').toLowerCase()));
       const ending=posted.at(-1)?.balance;
       const opening=ending!=null&&String(ending).trim()&&Number.isFinite(Number(ending))
@@ -423,19 +453,19 @@ const ForecasterUI = (() => {
         const period=grain==='year'?g.date.slice(0,4):grain==='month'?groupTick.format(new Date(g.date+'T00:00:00Z')):labelDate(g.date)+(g.endDate&&g.endDate!==g.date?'–'+labelDate(g.endDate):'');
         const th=add(row,'th','',period);th.scope='row';
         add(row,'td','',fmt(g.inCents));add(row,'td','',fmt(Math.abs(g.outCents||0)));
-        add(row,'td','',fmt(g.closingCents));add(row,'td','',fmt(g.lowCents)+' · '+labelDate(g.lowDate,range==='year'||range==='three'));
+        add(row,'td','',fmt(g.closingCents));add(row,'td','',fmt(g.lowCents)+' · '+labelDate(g.lowDate,showYear()));
       }
     }
     function chart(parent,base,alt,buffer,marks){
       const wrap=add(parent,'div','mp-plot');
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
       svg.setAttribute('viewBox','0 0 420 220');svg.setAttribute('role','img');
-      svg.setAttribute('aria-label','Projected Checking balance. '+(debtOn()?'Current forecast':'Without scheduled debt')+' low '+fmt(base.lowCents)+' on '+labelDate(base.lowDate,range==='year'||range==='three')+(alt?'; With selected scenarios low '+fmt(alt.lowCents)+' on '+labelDate(alt.lowDate,range==='year'||range==='three'):'')+'. Selected date '+labelDate(focusDate)+'.');
+      svg.setAttribute('aria-label','Projected Checking balance. '+(debtOn()?'Current forecast':'Without scheduled debt')+' low '+fmt(base.lowCents)+' on '+labelDate(base.lowDate,showYear())+(alt?'; With selected scenarios low '+fmt(alt.lowCents)+' on '+labelDate(alt.lowDate,showYear()):'')+'. Selected date '+labelDate(focusDate)+'.');
       const draw=(tag,attr)=>{const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attr))n.setAttribute(k,v);svg.append(n);return n;};
       const text=(x,y,label,anchor='start',className='mp-axis')=>{draw('text',{x,y,'text-anchor':anchor,class:className}).textContent=label;};
       const days=(a,b)=>(Date.parse(a+'T00:00:00Z')-Date.parse(b+'T00:00:00Z'))/86400000;
-      const span=Math.max(1,days(base.endDate,base.startDate));
-      const x=date=>65+days(date,base.startDate)/span*323;
+      const span=days(base.endDate,base.startDate);
+      const x=date=>span?65+days(date,base.startDate)/span*323:226.5;
       const vals=[buffer,base.openingCents,...[...base.days,...(alt?.days||[])].flatMap(d=>[d.closingCents,d.lowCents])];
       const lo=Math.min(...vals),hi=Math.max(...vals),padded=Math.max(2000,(hi-lo)*.12);
       const y=n=>181-(n-lo+padded)/(hi-lo+padded*2)*147;
@@ -450,7 +480,8 @@ const ForecasterUI = (() => {
       const activeDots=[];
       text(30,20,'Checking ($)');text(388,20,'Buffer '+fmt(buffer),'end','mp-axis mp-buffer-label');
       const dateTick=d=>span>180?monthTick.format(new Date(d+'T00:00:00Z')):labelDate(d);
-      text(65,204,dateTick(base.startDate));text(388,204,dateTick(base.endDate),'end');
+      if(span){text(65,204,dateTick(base.startDate));text(388,204,dateTick(base.endDate),'end');}
+      else text(226.5,204,dateTick(base.startDate),'middle');
       if(span>=6)text(225,204,dateTick(addDays(base.startDate,Math.floor(span/2))),'middle');
       for(const [sim,cls] of [[base,'mp-series-base'],[alt,'mp-series-plan']]){
         if(!sim)continue;
@@ -489,7 +520,7 @@ const ForecasterUI = (() => {
       const actions=add(explore,'div','mp-timeline-steps');
       const indexOf=d=>Math.max(0,Math.min(span,dayGap(d,base.startDate)));
       const selectedIndex=indexOf(focusDate);
-      const slider=el('input');slider.type='range';slider.min='0';slider.max=String(span);slider.step='1';slider.value=String(selectedIndex);slider.id='mp-timeline-position';
+      const slider=el('input');slider.type='range';slider.min='0';slider.max=String(span);slider.step='1';slider.value=String(selectedIndex);slider.id='mp-timeline-position';slider.disabled=span===0;
       slider.setAttribute('aria-label','Inspect forecast date');
       const commit=(index,selector)=>{touchDate(addDays(base.startDate,index));paint();if(selector)focus(selector);};
       const prev=btn(actions,'‹ Day',()=>commit(selectedIndex-1,'[data-scrub-prev]'),'btn btn-sm');prev.dataset.scrubPrev='yes';prev.disabled=selectedIndex===0;
@@ -634,7 +665,7 @@ const ForecasterUI = (() => {
       const card=el('article','mp-card '+(sim.lowCents<core.bufferCents?'mp-risk':''));
       const title=add(card,'h3','',p.name);if(cadenceText(p))add(card,'p','mp-muted',cadenceText(p));if(p.id===highlight){title.dataset.focusedPlan='yes';title.tabIndex=-1;}
       add(card,'p','mp-badge',sim.lowCents<0?'Projected below $0':sim.lowCents<core.bufferCents?'Below buffer':'At or above buffer');
-      figure(card,'Lowest balance · '+labelDate(sim.lowDate,range==='year'||range==='three'),fmt(sim.lowCents));
+      figure(card,'Lowest balance · '+labelDate(sim.lowDate,showYear()),fmt(sim.lowCents));
       add(card,'p','mp-muted','Ends at '+fmt(sim.endCents)+(sim.lowCents<core.bufferCents?' · '+fmt(core.bufferCents-sim.lowCents)+' under buffer':''));
       if(note)add(card,'p','mp-warn',note);
       if(p.kind==='purchase'){
@@ -726,10 +757,14 @@ const ForecasterUI = (() => {
         const selected=other||result;
         if(selected.payoffDate)add(row,'p','mp-muted',selected.name+' final payment · '+labelDate(selected.payoffDate,true)+(selected.payoffDate>cfg.endDate?' · outside this chart range':''));
         const control=add(row,'div','mp-controls');
-        if(selected.payoffDate&&selected.payoffDate<addMonths(cfg.startDate,36)){
+        if(selected.payoffDate&&selected.payoffDate<addMonths(cfg.startDate,120)){
           const needsRange=selected.payoffDate>cfg.endDate;
           btn(control,needsRange?'Show payoff on timeline':'Show final payment',()=>{
-            if(needsRange){range=selected.payoffDate<addMonths(cfg.startDate,12)?'year':'three';grain=range==='year'?'month':'year';}
+            if(needsRange){
+              let count=Math.max(1,monthGap(selected.payoffDate,cfg.startDate));
+              if(rangeEnd(cfg.startDate,{count,unit:'months'})<selected.payoffDate)count++;
+              setRange(count,'months');
+            }
             touchDate(selected.payoffDate);paint();focus('[data-forecast-day="'+selected.payoffDate+'"]');
           });
         }
@@ -780,20 +815,18 @@ const ForecasterUI = (() => {
       if(editorOpen){form(root,cfg);return;}
       const section=add(root,'section','mp-card mp-graph-card');section.setAttribute('aria-label','Compare forecasts');
       const bar=add(section,'div','mp-range-bar');
-      const rangeButtons=add(bar,'div','mp-ranges');rangeButtons.setAttribute('role','group');rangeButtons.setAttribute('aria-label','Timeline range');
-      for(const [value,label] of spans){
-        const b=btn(rangeButtons,label,()=>{range=value;grain={week:'day',month:'week',year:'month',three:'year'}[value];paint();focus('[data-timeline-range="'+value+'"]');});
-        b.dataset.timelineRange=value;b.setAttribute('aria-pressed',String(value===range));
-      }
+      rangeControls(bar,cfg);
       const debtSwitch=el('input');debtSwitch.type='checkbox';debtSwitch.checked=debtOn();debtSwitch.id='mp-include-debt';
       const debtLabel=add(bar,'label','mp-check');debtLabel.append(debtSwitch,document.createTextNode(' Include debt payments'));
       debtSwitch.addEventListener('change',()=>{if(sample)sampleDebt=debtSwitch.checked;else includeDebt=debtSwitch.checked;paint();focus('#mp-include-debt');});
       const outlook=add(section,'div','mp-outlook');outlook.setAttribute('aria-live','polite');
       if(!debtOn())add(outlook,'p','mp-warn','What-if: scheduled debt and extra payments excluded. Posted balances and pending payments are unchanged.');
 
+      const startLabel=labelDate(cfg.startDate,showYear());
+      add(outlook,'p','mp-muted mp-range-dates',cfg.startDate===cfg.endDate?'Showing '+labelDate(cfg.startDate,true):'Showing '+startLabel+' through '+labelDate(cfg.endDate,true));
       const risk=shown.lowCents<cfg.bufferCents;
       add(outlook,'h3','',risk?'Drops below your buffer':'Stays at or above your buffer');
-      add(outlook,'p',risk?'mp-warn':'mp-gain','Lowest projected: '+fmt(shown.lowCents)+' on '+labelDate(shown.lowDate,range==='year'||range==='three')+(risk?' · '+fmt(cfg.bufferCents-shown.lowCents)+' below buffer':''));
+      add(outlook,'p',risk?'mp-warn':'mp-gain','Lowest projected: '+fmt(shown.lowCents)+' on '+labelDate(shown.lowDate,showYear())+(risk?' · '+fmt(cfg.bufferCents-shown.lowCents)+' below buffer':''));
       add(outlook,'p','mp-muted',alt?(debtOn()?'Current forecast low: ':'Without debt low: ')+fmt(baseline.lowCents)+' · '+enabledCount+(enabledCount===1?' scenario':' scenarios')+' on the graph':'Turn on a dated scenario to add a second line.');
       const toolbar=el('div','mp-controls mp-main-controls');
       const tryPlan=btn(bar,'+ Scenario',()=>{if(preview){app.showToast('Save or discard the scenario preview first.');return;}draft=null;editorOpen=true;paint();focus('[name=name]');},'btn btn-primary');tryPlan.dataset.tryPlan='yes';
@@ -844,7 +877,7 @@ const ForecasterUI = (() => {
       calendar(side,cfg,shown);daySummary(side,baseline,alt);
       const data=details(section,'Show balance table');data.open=tableOpen;data.addEventListener('toggle',()=>{tableOpen=data.open;});
       const grp=field(data,'Group table by',select('grain',[['day','Day'],['week','Week'],['month','Month'],['year','Year']],grain));
-      grp.addEventListener('change',()=>{grain=grp.value;tableOpen=true;paint();focus('[name=grain]');});
+      grp.addEventListener('change',()=>{grain=grp.value;rangeSelections.set(st,{range,grain});tableOpen=true;paint();focus('[name=grain]');});
       projectionTable(data,shown);
       showPayoffs(section,baseModel,outcome?.model,cfg);
       loanSetup(section);

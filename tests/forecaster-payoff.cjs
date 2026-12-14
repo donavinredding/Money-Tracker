@@ -45,7 +45,8 @@ console.log('Payoff engine: two loans, partial finals, capped extras, no payment
   const localLabel=d=>new Intl.DateTimeFormat('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'}).format(new Date(d+'T00:00:00Z'));
   assert.match(await pay.innerText(),/outside this chart range/);
   await planner.getByRole('button',{name:'Show payoff on timeline',exact:true}).click();
-  assert.equal(await planner.locator('[data-timeline-range=year]').getAttribute('aria-pressed'),'true');
+  assert.equal(await planner.locator('[name=rangeUnit]').inputValue(),'months');
+  assert.ok(await planner.locator('[name=jumpDate]').getAttribute('max')>=ds[3]);
   assert.equal(await planner.locator('svg [data-payoff-mark="honda-loan"]').count(),1);
   await planner.getByRole('button',{name:'Try an extra payment for Honda',exact:true}).click();
   await planner.locator('[name=amount]').fill('150');

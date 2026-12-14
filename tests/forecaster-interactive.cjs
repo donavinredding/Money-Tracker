@@ -52,7 +52,9 @@ const {chromium}=require('playwright');
     ['Every 2 months','monthly','months',2,'2027-08-31','2028-04-30','2028-02-29','2028-03-01'],
     ['Every 2 years','monthly','years',2,'2027-04-06','','2029-04-06','2028-04-06']
   ];
-  await panel.getByRole('group',{name:'Timeline range'}).getByRole('button',{name:'3 years',exact:true}).click();
+  await panel.locator('[name=rangeCount]').fill('3');
+  await panel.locator('[name=rangeUnit]').selectOption('years');
+  await panel.getByRole('button',{name:'Apply range',exact:true}).click();
   for(const [name,type,unit,step,start,end,yes,no] of rows){
     await add();
     await panel.locator('[name=name]').fill(name);

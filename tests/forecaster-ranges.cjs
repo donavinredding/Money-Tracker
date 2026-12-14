@@ -15,6 +15,7 @@ assert.equal(E.group(E.simulate({...opts,openingCents:20000,events:extended}),'y
  const b=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_BIN,args:['--no-sandbox']});
  try{for(const width of [320,390,1440]){
   const p=await b.newPage({viewport:{width,height:940}});
+  p.setDefaultTimeout(9000);
   const issues=[];p.on('pageerror',e=>issues.push(e.message));p.on('console',m=>{if(/Tab render error/.test(m.text()))issues.push(m.text());});
   await p.goto(process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/');
   const dates=await p.evaluate(()=>{
@@ -52,24 +53,48 @@ assert.equal(E.group(E.simulate({...opts,openingCents:20000,events:extended}),'y
   assert.equal(await car.isChecked(),true);
   assert.match(await day(),/With selected scenarios: \$360\.00 lowest/);
 
-  const range=planner.getByRole('group',{name:'Timeline range'});
-  const ends=[];
-  for(const [key,grain] of [['Week','day'],['Month','week'],['Year','month'],['3 years','year']]){
-   await range.getByRole('button',{name:key,exact:true}).click();
-   await p.waitForFunction(()=>document.querySelector('.mp-ranges [aria-pressed=true]'));
+  const range=planner.getByRole('form',{name:'Forecast range'});
+  const length=range.getByLabel('Forecast length',{exact:true}), unit=range.getByLabel('Forecast unit',{exact:true}), apply=range.getByRole('button',{name:'Apply range',exact:true});
+  const end=()=>planner.locator('[name=jumpDate]').getAttribute('max');
+  const setRange=async (n,u)=>{await length.fill(String(n));await unit.selectOption(u);await apply.click();};
+  const daysBetween=(a,b)=>(Date.parse(b)-Date.parse(a))/86400000;
+  for(const [n,u,grain,expected] of [[9,'days','day',8],[5,'weeks','week',34],[8,'months','month'],[4,'years','year'],[10,'years','year'],[1,'days','day',0]]){
+   await setRange(n,u);
    if(!(await planner.locator('[name=grain]').isVisible()))await planner.getByText('Show balance table',{exact:true}).click();
    assert.equal(await planner.locator('[name=grain]').inputValue(),grain);
-   ends.push(await planner.locator('svg .mp-axis').last().textContent());
+   const last=await end();
+   if(expected!==undefined)assert.equal(daysBetween(dates.today,last),expected);
+   if(u==='months'){
+    const start=new Date(dates.today+'T00:00:00Z'), target=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+n,1));
+    const monthEnd=new Date(Date.UTC(target.getUTCFullYear(),target.getUTCMonth()+1,0)).getUTCDate();
+    target.setUTCDate(Math.min(start.getUTCDate(),monthEnd)-1);
+    assert.equal(last,target.toISOString().slice(0,10));
+   }
+   if(u==='years')assert.ok([365*n,365*n+1,365*n+2,365*n+3].includes(daysBetween(dates.today,last)+1));
    assert.match(await planner.locator('.mp-table').innerText(),/Low point/);
   }
-  assert.equal(new Set(ends).size,4);
-  assert.match(await planner.locator('.mp-table').innerText(),/2029/);
+  assert.equal(await planner.getByRole('slider',{name:'Inspect forecast date'}).isDisabled(),true);
+  assert.equal(await planner.getByRole('button',{name:'Day ›',exact:true}).isDisabled(),true);
+  assert.equal(await planner.getByRole('button',{name:'Next activity',exact:true}).isDisabled(),true);
+  await planner.locator('.mp-plot svg').click();
+  for(const invalid of ['0','1.5','3661','']){
+   await length.fill(invalid);
+   await apply.click();
+   assert.equal(await end(),dates.today);
+   assert.equal(await length.evaluate(el=>el.validity.valid),false);
+  }
+  await setRange(2,'weeks');
+  await p.locator('#tabStrip [data-tab=calendar]').click();
+  await p.locator('#tabStrip [data-tab=forecaster]').click();
+  assert.equal(await length.inputValue(),'2');
+  assert.equal(await unit.inputValue(),'weeks');
+  assert.equal(daysBetween(dates.today,await end()),13);
   assert.equal(await p.evaluate(()=>app.state.transactions.length),3);
   assert.equal(await p.evaluate(()=>app.state.transactions[0].amount),-390);
   if(process.env.MP_SNAPDIR){await p.evaluate(()=>window.scrollTo(0,0));await p.screenshot({path:process.env.MP_SNAPDIR+'/range-'+width+'.png'});}
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   assert.deepEqual(issues,[]);
-  console.log(width+'px: debt switch, pending payment retained, classification override, four ranges and annual grouping');
+  console.log(width+'px: debt switch, pending payment retained, classification override, all custom units, range limits and one-day scrub');
   await p.close();
  }}finally{await b.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
