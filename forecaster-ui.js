@@ -8,6 +8,7 @@ const ForecasterUI = (() => {
   const monthTick=new Intl.DateTimeFormat('en-US',{month:'short',year:'2-digit',timeZone:'UTC'});
   const groupTick=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
   const rangeSelections = new WeakMap();
+  const snowballSelections = new WeakMap();
   const rangeMax={days:3660,weeks:522,months:120,years:10};
   const debtMatcher=/\b(mortgage|mtg|loan|credit[ -]?card|car payment|vehicle payment|debt payment)\b/i;
   const exclusions=/\b(insurance|escrow only|property tax|refund|reimbursement)\b/i;
@@ -159,6 +160,8 @@ const ForecasterUI = (() => {
 
   function mount(root,app){
     const st=app.state;
+    if(!snowballSelections.has(st))snowballSelections.set(st,{});
+    const snowballState=snowballSelections.get(st), demoSnowball={};
     const monthly=document.getElementById('forecasterMonthlyTemplate')?.content.firstElementChild?.cloneNode(true);
     let {range={count:1,unit:'months'},grain='week'}=rangeSelections.get(st)||{};
     let sample=false,includePay=true,includeDebt=true,sampleDebt=true,highlight=null;
@@ -950,6 +953,13 @@ const ForecasterUI = (() => {
       add(outlook,'p',risk?'mp-warn':'mp-muted','Lowest projected: '+fmt(shown.lowCents)+' on '+labelDate(shown.lowDate,showYear())+(risk?' · '+fmt(cfg.bufferCents-shown.lowCents)+' below buffer':''));
       add(outlook,'p','mp-muted',alt?(debtOn()?'Current forecast low: ':'Without debt low: ')+fmt(baseline.lowCents)+' · '+enabledCount+(enabledCount===1?' scenario':' scenarios')+' on the graph':'Turn on a dated scenario to compare two lines.');
       if(!debtOn())add(outlook,'p','mp-warn','Scheduled debt is off. Posted balances and pending payments are unchanged.');
+      if(typeof MoneySnowball!=='undefined'){
+        const debts=sample
+          ?[{id:'demo-car',label:'Sample first car',balanceCents:400000,apr:6,requiredCents:30000},
+            {id:'demo-other-car',label:'Sample second car',balanceCents:900000,apr:7,requiredCents:40000}]
+          :loans().map(l=>({id:String(l.id),...debtTerms(l,app)})).filter(l=>l.balanceCents>0);
+        MoneySnowball.render(root,debts,sample?demoSnowball:snowballState,rangeStart());
+      }
       if(pane)root.append(pane);
       if(active){
         const move=details(root,'Move the plan');move.open=moveOpen;move.dataset.moveSection='yes';

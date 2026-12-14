@@ -166,3 +166,20 @@
   .mp-range-form{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto}
   .mp-range-form .mp-field:first-child{width:auto}
 }
+
+/* The debt snowball is a separate, optional view under the checking graph. */
+.mp-snow-body,.mp-snow-result,.mp-snow-order,.mp-snow-step,.mp-snow-form{display:grid;gap:.55rem;min-width:0}
+.mp-snow-body{margin-top:.5rem}
+.mp-snow-body h3{font-size:1rem}
+.mp-snow-form>.btn{justify-self:start}
+.mp-snow-order-row{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem}
+.mp-snow-order-row strong{margin-right:auto;overflow-wrap:anywhere}
+.mp-snow-result{border-top:1px solid var(--border-subtle);padding-top:.65rem}
+.mp-snow-result>p,.mp-snow-step p{margin:0}
+.mp-snow-plot{max-width:720px;width:100%}
+.mp-snow-plot svg{display:block;width:100%;max-height:270px;cursor:default}
+.mp-snow-inspect{display:grid;gap:.25rem;max-width:720px}
+.mp-snow-inspect input{accent-color:var(--accent-primary)}
+.mp-snow-inspect p{margin:0;min-height:2.25em}
+.mp-snow-steps{margin:0;padding:0;list-style:none;display:grid;gap:.4rem}
+.mp-snow-step{gap:.15rem;background:var(--bg-base);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);padding:.55rem .7rem;overflow-wrap:anywhere}
