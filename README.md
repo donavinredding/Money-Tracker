@@ -28,9 +28,9 @@ A browser-based tracker for checking, savings, vaults, cash flow, and forecasts.
 
 Targeted browser regressions also live in `tests/ledger-vault.cjs`, `tests/reconcile.cjs`, `tests/csv-identity.cjs`, `tests/recurring-reminders.cjs`, and `tests/calendar-actions.cjs`. Run them against the same localhost server.
 
-## Remake review branch
+## Simplified layout
 
-The unchanged production source is archived at `archive/pre-remake`. The remake branch does not deploy to GitHub Pages. Serve it locally with `python3 -m http.server 8765` and open `http://localhost:8765`.
+The pre-remake source is preserved at `archive/pre-remake`. The `remake` branch remains a separate preview.
 
 - **Today:** Payday Plan and next paycheck. Monthly activity and spending are optional. Removed the approximate projected-balance tiles (the dated forecast is in Plan), Today's repeated bill list (Calendar), and duplicate ledger and vault lists (Accounts).
 - **Accounts:** Checking, Savings, Debts, and Net worth. Checking history is optional. Debt editing and card promo details stay here; the duplicate loan payoff calculator is replaced by a shortcut to the shared payoff workflow.
@@ -38,4 +38,4 @@ The unchanged production source is archived at `archive/pre-remake`. The remake 
 - **Plan:** The two-line comparison graph and scenarios; Debt snowball remains the payoff comparison. Legacy monthly-only inputs stay available under Plan settings so existing saved scenarios aren't discarded.
 - **Manage:** CSV import, file transfer, settings, and optional paycheck and interest calculators.
 
-The `data-remake-preview` flag isolates browser storage and disables live Cloud Backup from this build. No existing data is copied automatically, and the production backend is unchanged. Use synthetic data or a separate test copy. Before switching production over, review feature and data compatibility on exported profiles (transactions, recurring rules, balance anchors, vaults, debt links, promo balances and scenarios), test phone/desktop flows, and remove the preview flag only for that release.
+The production layout uses the existing browser profiles and encrypted Cloud Backup. It does not transfer data to a new address. To test rollout with synthetic profiles on one origin, run `tests/production-upgrade.cjs` with `LEGACY_TRACKER_DIR` pointing to an archived checkout.

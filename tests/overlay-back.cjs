@@ -12,6 +12,11 @@ const url = new URL(process.env.MONEY_TRACKER_URL || 'http://127.0.0.1:8765/');
       const prior = new URL('?before-money-tracker',url).href;
       await page.route(prior, route=>route.fulfill({body:'Previous page',contentType:'text/plain'}));
       await page.goto(prior);
+      await page.route(url.href, async route => {
+        const response=await route.fetch();
+        const html=await response.text();
+        await route.fulfill({response,body:html.replace(/<html lang="en"(?: data-remake-preview)?>/, '<html lang="en" data-remake-preview>')});
+      });
       await page.goto(url.href);
       await page.clock.setFixedTime(new Date('2027-01-25T18:00:00Z'));
       await page.evaluate(() => {

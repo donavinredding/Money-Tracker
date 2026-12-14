@@ -9,6 +9,11 @@ const {chromium}=require('playwright');
   const hosted=process.env.MONEY_TRACKER_URL || 'http://127.0.0.1:8765/';
   await p.addInitScript(()=>{localStorage.setItem('MONEY_TRACKER_ACTIVE_PROFILE','LIVE_TEST');});
   await p.clock.install({time:new Date('2026-12-14T13:00:00Z')});
+      await p.route(hosted, async route => {
+        const response=await route.fetch();
+        const html=await response.text();
+        await route.fulfill({response,body:html.replace(/<html lang="en"(?: data-remake-preview)?>/, '<html lang="en" data-remake-preview>')});
+      });
   await p.goto(hosted);
   const tabs=p.locator('#tabStrip button');
   assert.deepEqual(await tabs.allTextContents(),['Today','Accounts','Calendar','Plan']);

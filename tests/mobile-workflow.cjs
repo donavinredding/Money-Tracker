@@ -9,7 +9,13 @@ const assert = require('node:assert/strict');
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       page.on('dialog', async dialog => { await dialog.accept(); });
-      await page.goto(process.env.MONEY_TRACKER_URL || 'http://127.0.0.1:8765/');
+      const site = process.env.MONEY_TRACKER_URL || 'http://127.0.0.1:8765/';
+      await page.route(site, async route => {
+        const response=await route.fetch();
+        const html=await response.text();
+        await route.fulfill({response,body:html.replace(/<html lang="en"(?: data-remake-preview)?>/, '<html lang="en" data-remake-preview>')});
+      });
+      await page.goto(site);
       await page.waitForFunction(() => typeof app !== 'undefined' && app._eventsBound);
       const header = page.locator('.sticky-header');
       const manage = header.locator('.money-manage-disclosure summary');
