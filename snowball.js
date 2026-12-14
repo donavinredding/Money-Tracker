@@ -10,7 +10,7 @@
   const cents=n=>Number.isSafeInteger(n)&&n>=0;
   const validDay=s=>/^\d{4}-\d\d-\d\d$/.test(s||'') && Number.isFinite(Date.parse(s+'T00:00:00Z')) &&
     new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
-  function compare(debts,extraCents,maxMonths=MAX_MONTHS,first=null){
+  function compare(debts,extraCents,maxMonths=MAX_MONTHS,first=null, targetId=null){
     if(!Array.isArray(debts)||!debts.length||!cents(extraCents)||!Number.isInteger(maxMonths)||maxMonths<1||maxMonths>MAX_MONTHS)
       throw new RangeError('Choose at least one debt and a valid monthly extra amount.');
     if(new Set(debts.map(d=>d.id)).size!==debts.length||debts.some(d=>!cents(d.balanceCents)||!cents(d.requiredCents)||(!d.requiredCents&&!d.card)||!Number.isFinite(d.apr)||d.apr<0||d.apr>100))
@@ -28,7 +28,7 @@
       const end=new Date(Date.UTC(y,m,0)).getUTCDate();
       return period+'-'+String(Math.min(end,Number(d.card.dueDate.slice(-2)))).padStart(2,'0');
     };
-    function run(snowball){
+    function run(mode){
       const accounts=start.map(d=>({...d,regular:d.balanceCents-(d.card?.promoCents||0),promo:d.card?.promoCents||0,
         remaining:d.balanceCents,monthPaid:null,promoPaid:null}));
       const months=[{remaining:sum(accounts,d=>d.remaining),payments:[]}];
@@ -61,10 +61,10 @@
           return {id:d.id,regular,interest,extra:0};
         });
         const reserve=sum(accounts.filter(d=>d.remaining>0&&d.card&&day(d,period)<d.card.dueDate),d=>d.requiredCents);
-        let pool=snowball?budget-sum(payments,p=>p.regular)-reserve:0;
+        let pool=mode==='snowball'?budget-sum(payments,p=>p.regular)-reserve:mode==='target'?extraCents:0;
         for(const [i,payment] of payments.entries()){
           const debt=due[i];
-          payment.extra=pay(debt,pool);
+          payment.extra=pay(debt,mode==='target'&&debt.id!==targetId?0:pool);
           pool-=payment.extra;
           if(!debt.remaining)debt.monthPaid=month;
           payment.total=payment.regular+payment.extra;
@@ -73,11 +73,11 @@
         months.push({payments,remaining:sum(accounts,d=>d.remaining)});
         const missed=accounts.find(d=>d.promo>0&&d.card.expires.slice(0,7)===period);
         if(missed){stop=warning(missed);break;}
-        if(!snowball&&accounts.every(d=>d.remaining===0||!d.promo&&(!d.card||day(d,period)>=d.card.dueDate)&&Math.round(d.regular*d.apr/1200)>=d.requiredCents))break;
+        if(mode==='normal'&&accounts.every(d=>d.remaining===0||!d.promo&&(!d.card||day(d,period)>=d.card.dueDate)&&Math.round(d.regular*d.apr/1200)>=d.requiredCents))break;
       }
       return {months,accounts,paidIn:months.at(-1).remaining===0?months.length-1:null,interestTotal,stop};
     }
-    return {base:run(false),snowball:run(true),budget};
+    return {base:run('normal'),snowball:run('snowball'),...(targetId?{target:run('target')}:{ }),budget};
   }
   const fmt=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
   const compact=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:1});

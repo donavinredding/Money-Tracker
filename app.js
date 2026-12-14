@@ -134,7 +134,7 @@ class MoneyTrackerApp {
     this.editingRuleIndex = null;
     this._eventsBound = false;
     this.showLockedOnly = false;
-    this.spendingRange = 'last_month';
+    this.spendingRange = 'this_month';
     this.spendingCustom = 30;
     this.safeToSpendMode = 'paycheck';
   }
@@ -1423,7 +1423,7 @@ class MoneyTrackerApp {
     if (tabId !== 'calendar' && this.currentDrawerDate) this.closeDrawer();
     this.currentTab = tabId;
     document.querySelectorAll('#tabStrip button[data-tab]').forEach(b => {
-      const active = b.dataset.tab === tabId || (b.dataset.tab === 'checking' && Object.hasOwn(accountViews, tabId));
+      const active = b.dataset.tab === tabId || (b.dataset.tab === 'checking' && ['savings','networth'].includes(tabId) && matchMedia('(max-width: 849px)').matches);
       b.classList.toggle('active', active);
       if (active) b.setAttribute('aria-current', 'page');
       else b.removeAttribute('aria-current');
@@ -1483,9 +1483,9 @@ class MoneyTrackerApp {
         this.renderCheckingView();
         document.getElementById('checkingHistory')?.addEventListener('toggle', () => this.renderCheckingChart());
       }
-      if (tabId === 'savings') this.renderSavingsView();
+      if (tabId === 'savings') { this.renderSavingsView(); TrackerRemake.savings(this); }
       if (tabId === 'networth') this.renderNetWorthView();
-      if (tabId === 'debts') this.renderDebtsView();
+      if (tabId === 'debts') { this.renderDebtsView(); ForecasterUI.mountDebt(document.querySelector('#remakeDebtCompare'),this); }
       if (tabId === 'paycheck') this.calculatePaycheck();
       if (tabId === 'calendar') this.renderCalendarView();
       if (tabId === 'forecaster') {
@@ -1505,14 +1505,14 @@ class MoneyTrackerApp {
       <section class="view-container active remake-today">
         <h1 class="remake-heading">Today</h1>
         <div id="dashHero"></div>
-        <details class="card remake-report">
-          <summary>Monthly activity & spending</summary>
-          <section id="moneyMonthly" class="money-monthly" aria-label="Monthly cash flow"></section>
+        <section class="card" id="upcomingBillsPreview" aria-label="Upcoming bills"></section>
+        <div class="remake-monthly-area">
           <div class="card" style="flex-basis:100%; width:100%;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:0.5rem;">
               <h3 style="font-size:1rem; font-weight:600;">Spending by Category</h3>
               <select id="dashSpendingRange" data-ui-change="h1"
                 style="width:auto; min-width:150px; padding:0.25rem 0.5rem; font-size:0.75rem; border-radius:var(--radius-sm); background:var(--bg-base); color:var(--text-main); border:1px solid var(--border-subtle);">
+                <option value="this_month" ${!this.spendingRange || this.spendingRange === 'this_month' ? 'selected' : ''}>This month</option>
                 <option value="last_month" ${this.spendingRange === 'last_month' ? 'selected' : ''}>Last Month</option>
                 <option value="last_week" ${this.spendingRange === 'last_week' ? 'selected' : ''}>Last Week</option>
                 <option value="month_avg" ${this.spendingRange === 'month_avg' ? 'selected' : ''}>Monthly Average</option>
@@ -1525,13 +1525,15 @@ class MoneyTrackerApp {
             </div>
           </div>
 
-        </details>
+          <details class="card remake-report"><summary>Monthly cash flow</summary><section id="moneyMonthly" class="money-monthly"></section></details>
+        </div>
       </section>`;
   }
 
   renderDashboardView() {
     renderMoneyMonthly(this);
     this.renderPaydayPlan();
+    TrackerRemake.today(this);
     document.querySelector('.remake-report')?.addEventListener('toggle', () => this.renderDashDonut());
   }
 
@@ -1705,23 +1707,22 @@ class MoneyTrackerApp {
     return `
       <section class="view-container active">
         <div class="stat-header" id="debtStats"></div>
+    <section id="remakeDebtCompare" aria-label="Debt comparison"></section>
         <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap:1.5rem;">
           <div class="card">
             <div class="mt-debt-header">
               <h3 style="font-size:1rem; font-weight:600;">Your Debts</h3>
-              <div class="mt-card-actions">
-                <button class="btn btn-sm" data-action="openAddLoanModal">+ Add Loan</button>
-                <button class="btn btn-sm btn-primary" data-action="openCreditCardEditor">+ Credit Card</button>
-              </div>
+
             </div>
             <div id="loanList"></div>
             <div id="creditCardList"></div>
+            <details class="remake-add-debt"><summary>+ Add debt</summary>
+              <div class="mt-card-actions">
+                <button class="btn btn-sm" data-action="openAddLoanModal">Add loan</button>
+                <button class="btn btn-sm" data-action="openCreditCardEditor">Add credit card</button>
+              </div>
+            </details>
           </div>
-          <aside class="card remake-debt-card">
-            <h3>Compare payoff plans</h3>
-            <p>See how extra payments and rolling paid-off payments forward change the timeline.</p>
-            <button class="btn btn-sm" data-action="switchTab" data-tab="forecaster" data-show-snowball>Open Debt snowball</button>
-          </aside>
         </div>
       </section>`;
   }
@@ -1804,7 +1805,8 @@ class MoneyTrackerApp {
           <span><i class="calendar-symbol other" aria-hidden="true"></i>Other</span>
         </p>
       </section>
-      <div id="calendarMonthSummary"></div>
+      <section id="remakeCalendarFlow" class="card"></section>
+      <details><summary>Monthly totals</summary><div id="calendarMonthSummary"></div></details>
       <details class="calendar-agenda">
         <summary>List of transactions by day</summary>
         <div class="calendar-mobile-view" id="calendarMobileList"></div>
@@ -2324,7 +2326,7 @@ class MoneyTrackerApp {
           <small id="paydayBufferHelp">Your buffer is saved for this profile.</small>
         </form>
         <details id="paydayDetails" ${showDetails ? 'open' : ''}>
-          <summary>How it’s calculated</summary>
+          <summary>What affects this?</summary>
           <dl>
             <div><dt>${plan.lastPostedDate ? 'Last posted Checking balance · ' + date(plan.lastPostedDate) : 'Checking starting balance'}</dt>
               <dd>${plan.hasStartingBalance ? money(plan.openingCents) : 'Not set'}</dd></div>
@@ -2900,6 +2902,7 @@ class MoneyTrackerApp {
       }
       mobile.appendChild(mobileFrag);
 
+      TrackerRemake.calendar(this,dayMap,classify);
       const summary = document.getElementById('calendarMonthSummary');
       if (summary) {
         const net = totalIncome - totalExpense;
@@ -3188,7 +3191,7 @@ class MoneyTrackerApp {
                   <span class="mono" style="font-weight:700; font-size:1.05rem; color:var(--accent-negative);">
                     $${bal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
-                  <button class="btn btn-sm" data-action="openEditLoanModal" data-loan-id="${this.escapeHtml(l.id)}">⚙️</button>
+                  <button class="btn btn-sm" data-action="openEditLoanModal" data-loan-id="${this.escapeHtml(l.id)}">Edit loan</button>
                 </div>
               </div>
               <div style="background:var(--bg-base); border:1px solid var(--border-subtle); border-radius:var(--radius-sm); padding:0.6rem 0.75rem; font-size:0.8rem;">
@@ -4324,13 +4327,14 @@ class MoneyTrackerApp {
     if (range === 'week_avg') { start.setDate(now.getDate() - 90); divisor = 90 / 7; }
     else if (range === 'month_avg') { start.setFullYear(now.getFullYear() - 1); divisor = 12; }
     else if (range === 'last_week') { start.setDate(now.getDate() - 7); }
-    else { start.setDate(now.getDate() - 30); }
+    else if (range==='last_month') { start.setDate(now.getDate() - 30); }
+    else { start.setDate(1);start.setHours(0,0,0,0); }
 
     const totals = {}; let grand = 0;
     const txsByCategory = {}; // NEW: Store raw transactions for the tooltip
 
     this.state.transactions.forEach(t => {
-      if (t.deletedAt || t.status === 'estimated' || t.category === 'Transfers' || t.flow === 'Internal Transfer' || parseFloat(t.amount) >= 0) return;
+      if (t.deletedAt || String(t.status).toLowerCase() !== 'posted' || t.category === 'Transfers' || t.flow === 'Internal Transfer' || parseFloat(t.amount) >= 0) return;
       const txDate = new Date(t.date + 'T00:00:00');
       if (txDate < start || txDate > now) return;
 

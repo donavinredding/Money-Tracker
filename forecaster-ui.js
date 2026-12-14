@@ -39,7 +39,8 @@ const ForecasterUI = (() => {
   const details=(p,label)=>{const d=add(p,'details','mp-details');add(d,'summary','',label);return d;};
   const canDeposit=e=>e.cents>0&&e.kind==='income';
   const isPayday=e=>canDeposit(e)&&!!e.isPaycheck;
-  const kinds=[['purchase','One-time purchase or expense'],['monthly','Repeating expense'],['income','Income'],['split','Split a purchase across paychecks'],['delay','Delay an upcoming paycheck'],['debt','Extra debt payment']];
+  const kinds=[['purchase','One-time purchase or expense'],['monthly','Add bill or subscription'],['income','Add job or income'],['pay-change','Change paycheck'],['job-end','End job'],['job-replace','Replace job'],['bill-end','Remove bill or subscription'],['split','Split a purchase across paychecks'],['delay','Delay an upcoming paycheck'],['debt','Extra debt payment']];
+  const substitutions=new Set(['pay-change','job-end','job-replace','bill-end']);
   const units=[['days','Days'],['weeks','Weeks'],['months','Months'],['years','Years']];
   const classicAdd=[['classic-paycheck','Change an existing paycheck'],['classic-bill','Change an existing bill'],['classic-custom','Monthly estimate only'],['classic-loan','Hypothetical regular loan payment']];
   const dayGap=(later,earlier)=>(Date.parse(later+'T00:00:00Z')-Date.parse(earlier+'T00:00:00Z'))/86400000;
@@ -71,7 +72,7 @@ const ForecasterUI = (() => {
   }
   function monthlyEquivalent(p){
     const r=repetition(p);
-    if(!r)return 0;
+    if(!r||substitutions.has(p.kind))return 0;
     const occasions={days:365.2425/12,weeks:365.2425/84,months:1,years:1/12}[r.unit]/r.every;
     return occasions*p.cents/100*(p.kind==='income'?1:-1);
   }
@@ -82,7 +83,7 @@ const ForecasterUI = (() => {
 
   function cleanPlans(state){
     if(!Array.isArray(state.planningScenarios))return [];
-    return state.planningScenarios.filter(p=>p&&typeof p.id==='string'&&typeof p.name==='string'&&valid(p.date)&&kinds.some(k=>k[0]===p.kind)&&(p.kind==='delay'||Number.isSafeInteger(p.cents)&&p.cents>0&&p.cents<=10000000000)).slice(0,24);
+    return state.planningScenarios.filter(p=>p&&typeof p.id==='string'&&typeof p.name==='string'&&valid(p.date)&&kinds.some(k=>k[0]===p.kind)&&(['delay','job-end','bill-end'].includes(p.kind)||Number.isSafeInteger(p.cents)&&p.cents>0&&p.cents<=10000000000)).slice(0,24);
   }
   function debtTerms(loan,app){
     const payment=typeof app.getLoanPI==='function'?app.getLoanPI(loan):Math.max(0,(Number(loan.currentPayment??loan.minPayment)||0)-(Number(loan.escrow)||0));
@@ -192,7 +193,7 @@ const ForecasterUI = (() => {
 
     const debtOverride=()=>new Map(Array.isArray(st.planningDebtOverrides)?st.planningDebtOverrides.filter(row=>Array.isArray(row)&&typeof row[0]==='string'&&typeof row[1]==='boolean'):[]);
 
-    const focus=(key)=>root.querySelector(key)?.focus({preventScroll:true});
+    const focus=(key)=>(root.querySelector(key)||document.querySelector('.remake-dialog '+key))?.focus({preventScroll:true});
     const touchDate=date=>{focusDate=date;month=date.slice(0,7)+'-01';};
     const limit=(date,ctx)=>date<ctx.startDate?ctx.startDate:date>ctx.endDate?ctx.endDate:date;
     const sourceDay=today();
@@ -326,6 +327,12 @@ const ForecasterUI = (() => {
       const {startDate,endDate}=core;
       let events=core.events,scenarioEvents=[],note='',debts=[];
       const debit=(date,cents,suffix='')=>({date,cents:-cents,label:p.name+suffix,kind:p.kind==='debt'?'debt':'purchase',certainty:'planned',afterIncome:!!p.afterIncome});
+      if(substitutions.has(p.kind)){
+        const recipient=e=>e.source==='recurring'&&String(e.groupId)===p.groupId&&(p.kind==='bill-end'?e.kind==='expense':isPayday(e));
+        if(p.kind==='pay-change')events=events.map(e=>recipient(e)&&e.date>=p.date?{...e,cents:p.cents,label:p.name}:e);
+        else events=events.filter(e=>!recipient(e)||e.date<p.date);
+        if(p.kind==='job-replace'&&core.includePay)scenarioEvents=repeatedDates({...p,date:p.firstNewPayday},startDate,endDate).map(date=>({date,cents:p.cents,label:p.name,kind:'income',certainty:'estimated',isPaycheck:true}));
+      }
       if (p.kind==='purchase') scenarioEvents=[debit(p.date,p.cents)];
       if(p.kind==='monthly')scenarioEvents=repeatedDates(p,startDate,endDate).map(d=>debit(d,p.cents));
       if(p.kind==='income'){
@@ -381,9 +388,17 @@ const ForecasterUI = (() => {
         delayed.add(i);
         events=events.map((e,j)=>i===j?{...e,date:addDays(e.date,Math.max(1,Math.min(60,p.count||7))),label:e.label+' (delayed by '+p.name+')'}:e);
       }
+      // Apply only to scheduled occurrences; do not change pending or posted activity.
+      const editedGroups=new Set();
+      for(const p of plans.filter(p=>substitutions.has(p.kind))){
+        if(editedGroups.has(p.groupId)){notes.push(p.name+': another enabled scenario already changes that schedule.');continue;}
+        editedGroups.add(p.groupId);
+        const amended=evaluate({...core,events},p,{quoteDebt:false});
+        events=amended.events;dueEvents.push(...amended.scenarioEvents);
+      }
       // First resolve paycheck dates, then use those dates for any plan tied to payday.
       // Only scenario events are added; the base ledger is simulated once.
-      for(const p of plans.filter(plan=>plan.kind!=='delay')){
+      for(const p of plans.filter(plan=>plan.kind!=='delay'&&!substitutions.has(plan.kind))){
         const r=evaluate({...core,events},p,{quoteDebt:false});
         if(r.note)notes.push(p.name+': '+r.note);
         dueEvents.push(...r.scenarioEvents);
@@ -394,17 +409,18 @@ const ForecasterUI = (() => {
     function form(parent,core){
       if(!editorOpen)return;
       const f=add(parent,'form','mp-editor');f.noValidate=true;
-      const d=draft||{id:null,kind:'purchase',date:core.startDate,cents:0};
+      const d=draft||{id:null,kind:'job-replace',date:core.startDate,cents:0};
       add(f,'h3','',d.id?'Edit scenario':'Add scenario');
       const grid=add(f,'div','mp-form-grid');
-      field(grid,'Plan name',textInput('name',d.name,'e.g. Buy after payday'));
       const kind=field(grid,'Scenario type',select('kind',d.id||sample?kinds:[...kinds,...classicAdd],d.kind));
+      field(grid,'Scenario name',textInput('name',d.name,'e.g. New position'));
       const date=field(grid,'Start date',num('date',d.date,{type:'date'}));date.min=core.startDate;
       const amt=field(grid,'Amount ($)',num('amount',d.cents?d.cents/100:''));
       const after=el('input');after.name='after';after.type='checkbox';after.checked=!!d.afterIncome;
       const afterLabel=add(grid,'label','mp-check');afterLabel.append(after,document.createTextNode(' Only spend after income is available that day'));
       const fields=add(f,'div','mp-form-grid mp-extra');
       const help=add(f,'p','mp-muted');
+      let paycheckInputs=d.paycheckInputs||null;
       const repeatEditor=(parent)=>{
         const wrap=add(parent,'div','mp-form-grid mp-repeat-fields'), r=repetition(d);
         field(wrap,'Repeat every',num('repeatEvery',r?.every||1,{step:'1',min:'1',max:'3650'}));
@@ -415,7 +431,30 @@ const ForecasterUI = (() => {
       };
       const classicMode=()=>kind.value.startsWith('classic-');
       const renderFields=()=>{
-        const k=kind.value;fields.replaceChildren();amt.closest('label').hidden=k==='delay'||classicMode();date.closest('label').hidden=classicMode();afterLabel.hidden=['split','delay','income'].includes(k)||classicMode();
+        const k=kind.value;fields.replaceChildren();amt.closest('label').hidden=['delay','job-end','bill-end'].includes(k)||classicMode();date.closest('label').hidden=classicMode();afterLabel.hidden=['split','delay','income'].includes(k)||classicMode()||substitutions.has(k);
+        date.previousElementSibling.textContent=k==='job-end'||k==='job-replace'?'First old payday to skip':k==='bill-end'?'Stop charges on or after':k==='pay-change'?'Change starting on':'Start date';
+        amt.previousElementSibling.textContent=['income','pay-change','job-replace'].includes(k)?'Take-home per paycheck ($)':'Amount ($)';
+        if(substitutions.has(k)){
+          const choices=new Map();
+          for(const t of st.transactions||[]){
+            if(t.deletedAt||t.account!=='CHECKING'||!t.groupId||t.status!=='estimated')continue;
+            if(k==='bill-end'?Number(t.amount)>=0||t.vaultId||t.category==='Transfers'||t.flow==='Internal Transfer':Number(t.amount)<=0||t.category!=='Income'&&t.flow!=='Income')continue;
+            if(!choices.has(String(t.groupId)))choices.set(String(t.groupId),String(t.nickname||t.description));
+          }
+          field(fields,k==='bill-end'?'Bill or subscription':'Existing paycheck schedule',select('targetGroup',[['','Choose a schedule'],...choices],d.groupId||''));
+        }
+        if(k==='job-replace'){
+          field(fields,'New job start (optional)',num('jobStart',d.jobStart||'',{type:'date'}));
+          field(fields,'First new payday',num('firstNewPayday',d.firstNewPayday||'',{type:'date'}));
+          repeatEditor(fields);
+        }
+        if(['income','job-replace','pay-change'].includes(k)){
+          btn(fields,'Use Paycheck Calculator',()=>{
+            f.hidden=true;const title=parent.querySelector('h2'), prior=title.textContent;title.textContent='Estimate take-home';
+            const back=()=>{parent.querySelector('.remake-paycalc')?.remove();title.textContent=prior;f.hidden=false;amt.focus();};
+            TrackerRemake.paycheck(app,{root:parent,previous:paycheckInputs||{},onBack:back,apply:(value,inputs)=>{amt.value=value.toFixed(2);paycheckInputs=inputs;back();}});
+          },'btn btn-sm');
+        }
         if(k==='monthly')repeatEditor(fields);
         if(k==='income'){
           const inc=field(fields,'Frequency',select('frequency',[['once','One time'],['repeat','Repeat every…']],d.frequency==='once'?'once':'repeat'));
@@ -487,18 +526,27 @@ const ForecasterUI = (() => {
           return;
         }
         if(!valid(start)||start<core.startDate)return fail('Choose a start date today or later.');
-        if(k!=='delay'&&!(amount>0))return fail('Enter a positive amount in dollars and cents.');
+        if(!['delay','job-end','bill-end'].includes(k)&&!(amount>0))return fail('Enter a positive amount in dollars and cents.');
         const plan={id:d.id||(globalThis.crypto?.randomUUID?.()??'plan_'+Date.now().toString(36)),name:value('name').trim().slice(0,64)||kinds.find(x=>x[0]===k)[1],kind:k,date:start,cents:amount||0,afterIncome:fd.has('after')};
+        if(paycheckInputs&&['income','job-replace','pay-change'].includes(k))plan.paycheckInputs=paycheckInputs;
+        if(substitutions.has(k)){
+          plan.groupId=value('targetGroup');
+          if(!plan.groupId)return fail('Choose an existing schedule first.');
+          if(k==='job-replace'){
+            plan.jobStart=value('jobStart');plan.firstNewPayday=value('firstNewPayday');
+            if(!valid(plan.firstNewPayday)||plan.firstNewPayday<core.startDate||plan.jobStart&&(!valid(plan.jobStart)||plan.firstNewPayday<plan.jobStart))return fail('Choose a first new payday on or after today and the job start.');
+          }
+        }
         if(k==='delay'||k==='split'){
           const count=Number(value('count')), min=k==='split'?2:1,max=k==='split'?16:60;
           if(!Number.isInteger(count)||count<min||count>max)return fail('Enter a whole number from '+min+' to '+max+'.');
           plan.count=count;
         }
         if(k==='income')plan.frequency=value('frequency');
-        if(k==='monthly'||['income','debt'].includes(k)&&value('frequency')==='repeat'){
+        if(k==='monthly'||k==='job-replace'||['income','debt'].includes(k)&&value('frequency')==='repeat'){
           const every=Number(value('repeatEvery')), unit=value('repeatUnit'), until=value('repeatUntil');
           if(!Number.isInteger(every)||every<1||every>3650||!units.some(u=>u[0]===unit))return fail('Enter a repeat interval from 1 to 3650.');
-          if(until&&(!valid(until)||until<start))return fail('The end date must be on or after the start date.');
+          if(until&&(!valid(until)||until<(plan.firstNewPayday||start)))return fail('The end date must be on or after the start date.');
           plan.repeat={every,unit,until:until||null};
         }
         if(k==='debt'){
@@ -521,9 +569,10 @@ const ForecasterUI = (() => {
           preview={...plan,id:d.id||'preview-only'};
           highlight=preview.id;touchDate(limit(plan.date,core));draft=null;editorOpen=false;paint();focus('[name=moveDate]');return;
         }
-        const plans=sample?samplePlans:cleanPlans(st);
-        const i=plans.findIndex(p=>p.id===plan.id);
+        const plans=sample?samplePlans:Array.isArray(st.planningScenarios)?st.planningScenarios.slice():[];
+        const i=plans.findIndex(p=>p?.id===plan.id);
         if(i<0&&plans.length>=24)return fail('You have 24 saved plans. Remove one before creating another.');
+        if(!sample)plan.enabled=d.enabled??true;
         if(i>=0)plans[i]=plan;else plans.push(plan);
         if(!sample){st.planningScenarios=plans;app.saveState();}
         enabled().add(plan.id);
@@ -792,11 +841,11 @@ const ForecasterUI = (() => {
         add(card,'p','mp-muted',p.frequency==='payday'?'Payoff estimate includes only extra paydays visible in this forecast window.':'Fixed-rate estimate. Unlinked payoff quotes model dated extras for up to ten years.');
       }
       const buttons=add(card,'div','mp-controls');
-      btn(buttons,'Show on graph',()=>{enabled().add(p.id);highlight=p.id;paint();root.querySelector('.mp-graph-card')?.scrollIntoView({block:'nearest'});});
+      btn(buttons,'Show on graph',()=>{enabled().add(p.id);if(!sample){p.enabled=true;app.saveState();}highlight=p.id;paint();root.querySelector('.mp-graph-card')?.scrollIntoView({block:'nearest'});});
       btn(buttons,'Edit',()=>{if(preview&&preview.id!==p.id){app.showToast('Save or discard the scenario preview first.');return;}draft=preview||p;editorOpen=true;paint();focus('[name=name]');});
       btn(buttons,'Remove plan',()=>{if(!window.confirm('Remove this saved plan? No transaction will be changed.'))return;
         if(sample){const i=samplePlans.findIndex(x=>x.id===p.id);if(i>=0)samplePlans.splice(i,1);}
-        else{st.planningScenarios=cleanPlans(st).filter(x=>x.id!==p.id);app.saveState();}enabled().delete(p.id);if(preview?.id===p.id)preview=null;if(highlight===p.id)highlight=null;paint();},'btn btn-sm');
+        else{st.planningScenarios=(st.planningScenarios||[]).filter(x=>x?.id!==p.id);app.saveState();}enabled().delete(p.id);if(preview?.id===p.id)preview=null;if(highlight===p.id)highlight=null;paint();},'btn btn-sm');
       return card;
     }
 
@@ -924,7 +973,7 @@ const ForecasterUI = (() => {
       const view={...cfg,startDate:baseline.startDate};
       const plans=sample?samplePlans:cleanPlans(st);
       if(!focusDate||focusDate<view.startDate||focusDate>view.endDate)touchDate(view.startDate);
-      const selected=plans.filter(p=>enabled().has(p.id)||p.id===preview?.id).map(p=>p.id===preview?.id?preview:p);
+      const selected=plans.filter(p=>(p.enabled??enabled().has(p.id))||p.id===preview?.id).map(p=>p.id===preview?.id?preview:p);
       if(preview&&!plans.some(p=>p.id===preview.id))selected.push(preview);
       const chosen=selected.filter(p=>debtOn()||p.kind!=='debt');
       const classic=sample?[]:classicRows(st.scenarios);
@@ -939,14 +988,17 @@ const ForecasterUI = (() => {
       const active=chosen.find(p=>p.id===highlight)||chosen[0]||null;
       if(active)highlight=active.id;
       const head=add(root,'header','mp-head');
-      add(head,'h1','remake-heading','Plan');
+      add(head,'h1','remake-heading','Forecaster');
       add(head,'p','mp-muted',sample?'Sample mode. Your real data stays untouched.':'Compare your current forecast with what-if plans. No money moves.');
       const sampleButton=btn(head,sample?'Use my profile':'Try sample',()=>{
         sample=!sample;
         ({range={count:1,unit:'months'},grain='week'}=(!sample&&rangeSelections.get(st))||{});
         draft=null;preview=null;highlight=null;editorOpen=false;focusDate=null;month=null;paint();focus('[data-sample]');
       },'btn btn-sm');sampleButton.dataset.sample='yes';sampleButton.hidden=editorOpen;
-      if(editorOpen){form(root,cfg);return;}
+      const shortcuts=add(head,'div','remake-row remake-preview-tools');
+      btn(shortcuts,'Paycheck Calculator',()=>TrackerRemake.paycheck(app),'btn btn-sm');
+      btn(shortcuts,'APY Simulator',()=>TrackerRemake.openApy(app),'btn btn-sm');
+      if(!editorOpen)document.querySelector('.remake-dialog[data-forecast-editor]')?.parentElement.remove();
       const controls=add(root,'section','mp-view-controls');controls.setAttribute('aria-label','Graph view controls');
       const bar=add(controls,'div','mp-range-bar');
       rangeControls(bar);
@@ -959,13 +1011,15 @@ const ForecasterUI = (() => {
         const toggles=add(toolbar,'fieldset','mp-toggles');add(toggles,'legend','','Scenarios');
         const cells=add(toggles,'div','mp-toggle-scroll');
         plans.forEach((p,i)=>{
-          const lab=add(cells,'label','mp-toggle'), box=el('input');box.type='checkbox';
-          box.dataset.scenarioToggle=String(i);box.checked=enabled().has(p.id)||preview?.id===p.id;box.disabled=!debtOn()&&p.kind==='debt';
+          const row=add(cells,'div','mp-classic-choice');
+          const lab=add(row,'label','mp-toggle'), box=el('input');box.type='checkbox';
+          box.dataset.scenarioToggle=String(i);box.checked=(p.enabled??enabled().has(p.id))||preview?.id===p.id;box.disabled=!debtOn()&&p.kind==='debt';
           box.setAttribute('aria-label',p.name);
           lab.append(box,el('span','',p.name));if(box.disabled)add(lab,'small','mp-scenario-kind','Debt off');
+          btn(row,'Edit',()=>{draft=p;editorOpen=true;paint();focus('[name=kind]');},'btn btn-sm').setAttribute('aria-label','Edit '+p.name);
           box.addEventListener('change',()=>{
             if(box.checked)enabled().add(p.id);else{enabled().delete(p.id);if(preview?.id===p.id)preview=null;}
-            if(box.checked)highlight=p.id;
+            if(!sample){p.enabled=box.checked;app.saveState();}if(box.checked)highlight=p.id;
             paint();focus('[data-scenario-toggle="'+i+'"]');
           });
         });
@@ -1009,7 +1063,7 @@ const ForecasterUI = (() => {
       add(outlook,'p',risk?'mp-warn':'mp-muted','Lowest projected: '+fmt(shown.lowCents)+' on '+labelDate(shown.lowDate,showYear())+(risk?' · '+fmt(cfg.bufferCents-shown.lowCents)+' below buffer':''));
       add(outlook,'p','mp-muted',alt?(debtOn()?'Current forecast low: ':'Without debt low: ')+fmt(baseline.lowCents)+' · '+enabledCount+(enabledCount===1?' scenario':' scenarios')+' on the graph':'Turn on a dated scenario to compare two lines.');
       if(!debtOn())add(outlook,'p','mp-warn','Scheduled debt is off. Posted balances and pending payments are unchanged.');
-      if(typeof MoneySnowball!=='undefined'){
+      if(sample&&typeof MoneySnowball!=='undefined'){
         const debts=sample
           ?[{id:'demo-car',label:'Sample first car',balanceCents:400000,apr:6,requiredCents:30000},
             {id:'demo-other-car',label:'Sample second car',balanceCents:900000,apr:7,requiredCents:40000}]
@@ -1017,22 +1071,30 @@ const ForecasterUI = (() => {
         MoneySnowball.render(root,debts,sample?demoSnowball:snowballState,rangeStart());
       }
       if(pane)root.append(pane);
+      if(editorOpen){
+        const editor=TrackerRemake.panel(app,draft?.id?'Edit scenario':'New scenario');
+        editor.dataset.forecastEditor='yes';form(editor,cfg);
+        editor.addEventListener('click',e=>{if(e.target.textContent==='Close'&&e.target.tagName==='BUTTON'){editorOpen=false;draft=null;}});
+        const observer=new MutationObserver(()=>{if(!editor.isConnected){observer.disconnect();if(!document.querySelector('[data-forecast-editor]')){editorOpen=false;draft=null;}}});
+        observer.observe(document.getElementById('modalContainer'),{childList:true});
+      }
       if(active){
         const move=details(root,'Move the plan');move.open=moveOpen;move.dataset.moveSection='yes';
         move.classList.add('mp-workflow-details');
         move.addEventListener('toggle',()=>{moveOpen=move.open;});
         movePlan(move,cfg,active,chosen,shown);
       }
-      const cal=details(root,'Calendar');cal.classList.add('mp-workflow-details');cal.open=calendarOpen;cal.dataset.calendarSection='yes';
+      const advanced=details(root,'Advanced forecast tools');
+      const cal=details(advanced,'Calendar');cal.classList.add('mp-workflow-details');cal.open=calendarOpen;cal.dataset.calendarSection='yes';
       cal.addEventListener('toggle',()=>{calendarOpen=cal.open;});
       const side=add(cal,'div','mp-graph-pair');
       calendar(side,view,shown);daySummary(side,baseline,alt);
-      const data=details(root,'Show balance table');data.open=tableOpen;data.addEventListener('toggle',()=>{tableOpen=data.open;});
+      const data=details(advanced,'Show balance table');data.open=tableOpen;data.addEventListener('toggle',()=>{tableOpen=data.open;});
       const grp=field(data,'Group table by',select('grain',[['day','Day'],['week','Week'],['month','Month'],['year','Year']],grain));
       grp.addEventListener('change',()=>{grain=grp.value;if(!sample)rangeSelections.set(st,{range,grain});tableOpen=true;paint();focus('[name=grain]');});
       projectionTable(data,shown);
-      showPayoffs(root,baseModel,outcome?.model,view);
-      loanSetup(root);
+      showPayoffs(advanced,baseModel,outcome?.model,view);
+      loanSetup(advanced);
       const notes=[...new Set([...classicModel.notes,...baseModel.notes,...(outcome?.notes||[])])];
       if(notes.length){
         const reasons=details(root,'Scenario notes ('+notes.length+')');
@@ -1081,5 +1143,6 @@ const ForecasterUI = (() => {
     root.refreshScenarioView=paint;
     paint();
   }
-  return {mount,effectiveClassic};
+  function mountDebt(root,app){const state=app.state;if(!snowballSelections.has(state))snowballSelections.set(state,{});const model=MoneyDebtLinks.model(state);const debts=[...model.byDebt.values()].map(d=>d.kind==='card'?cardTerms(d.record):{id:d.id,...debtTerms(d.record,app)}).filter(d=>d.balanceCents>0);TrackerRemake.debtCompare(root,debts,snowballSelections.get(state),today());}
+  return {mount,effectiveClassic,mountDebt};
 })();

@@ -39,3 +39,17 @@ The pre-remake source is preserved at `archive/pre-remake`. The `remake` branch 
 - **Manage:** CSV import, file transfer, settings, and optional paycheck and interest calculators.
 
 The production layout uses the existing browser profiles and encrypted Cloud Backup. It does not transfer data to a new address. To test rollout with synthetic profiles on one origin, run `tests/production-upgrade.cjs` with `LEGACY_TRACKER_DIR` pointing to an archived checkout.
+
+## Mobile redesign preview
+
+This branch uses an isolated browser-storage namespace and disables cloud backup and outbound connections. The live GitHub Pages deployment is unchanged. To try it, serve the branch with a static local server, then use **Manage → Transfer → Import File**. An older Money Tracker JSON backup opens as a separate profile. Private backups must never be committed.
+
+- **Today:** payday buffer, an upcoming-bills range, and a visible posted-spending donut.
+- **Calendar:** normal month grid, cumulative net cash flow, and a newest-first filterable transaction list.
+- **Forecaster:** two checking lines, repeatable scenarios, custom date ranges, and a pop-up scenario editor. Paycheck, job and recurring bill scenarios affect estimates only. The paycheck calculator shares its estimate with the scenario draft.
+- **Savings:** Compare APY uses the same starting amount and deposits for both rates. A second saved rate or custom rate can be used. Forecast interest never enters Checking.
+- **Debt:** separate Normal, Snowball and targeted-extra lines; milestone dots report the estimated payoff month. This preview models monthly debt extras, not daily/weekly timing.
+
+The paycheck tool is an annualized estimate using 2027 [IRS rate tables](https://www.irs.gov/irb/2026-48_irb), [SSA payroll data](https://www.ssa.gov/oact/COLA/cbb.html), and [Oklahoma tables](https://oklahoma.gov/content/dam/ok/en/tax/documents/resources/publications/businesses/withholding-tables/WHTables-2027.pdf). Oklahoma, Texas, and Florida are built in; for other states the preview accepts a manual withholding amount. Use known take-home pay when available.
+
+Run `CHROMIUM_BIN=/path/to/chromium node tests/legacy-import-preview.cjs` to test import and key workflows at phone and desktop widths. Optionally set `MT_PRIVATE_FIXTURE` to a trusted local backup file outside the repository to test compatibility with no outbound traffic.
