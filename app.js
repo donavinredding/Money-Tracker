@@ -86,7 +86,7 @@ const INITIAL_EMPTY_STATE = {
   },
   vaults: [], pendingItems: [], transactions: [],
   scenarios: [],
-  suggestedVaults: [], nicknameRules: [], customRules: [], loans: [],
+  suggestedVaults: [], nicknameRules: [], customRules: [], loans: [], creditCards: [],
   taxStates: JSON.parse(JSON.stringify(DEFAULT_TAX_STATES)),
   selectedState: 'OK'
 };
@@ -844,6 +844,7 @@ class MoneyTrackerApp {
     delete s.nicknameRules;
 
     s.loans = s.loans || [];
+    s.creditCards = Array.isArray(s.creditCards) ? s.creditCards.filter(c => c && typeof c.id === "string") : [];
     s.accounts = s.accounts || JSON.parse(JSON.stringify(INITIAL_EMPTY_STATE.accounts));
     s.lastImportDate = s.lastImportDate || null;
     if (s.accounts.CHECKING) s.accounts.CHECKING.name = s.accounts.CHECKING.name.replace(/\s+\d{4}$/, '');
@@ -1866,11 +1867,15 @@ class MoneyTrackerApp {
         <div class="stat-header" id="debtStats"></div>
         <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap:1.5rem;">
           <div class="card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+            <div class="mt-debt-header">
               <h3 style="font-size:1rem; font-weight:600;">Your Debts</h3>
-              <button class="btn btn-sm btn-primary" data-action="openAddLoanModal">+ Add Loan</button>
+              <div class="mt-card-actions">
+                <button class="btn btn-sm" data-action="openAddLoanModal">+ Add Loan</button>
+                <button class="btn btn-sm btn-primary" data-action="openCreditCardEditor">+ Credit Card</button>
+              </div>
             </div>
             <div id="loanList"></div>
+            <div id="creditCardList"></div>
           </div>
           <div class="card">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
@@ -2328,7 +2333,8 @@ class MoneyTrackerApp {
     const sav = this.getBalances('SAVINGS');
     
     // Calculate total debt from loans
-    const totalDebt = (this.state.loans || []).reduce((sum, l) => sum + (parseFloat(l.balance) || 0), 0);
+    const totalDebt = (this.state.loans || []).reduce((sum, l) => sum + (parseFloat(l.balance) || 0), 0)
+      + (this.state.creditCards || []).reduce((sum, c) => sum + MoneyCards.balance(c), 0);
     
     // Net worth = Assets - Liabilities
     const totalAssets = chk.available + sav.available + chk.vaults;
@@ -3451,17 +3457,19 @@ class MoneyTrackerApp {
 
   renderDebtsView() {
     const loans = this.state.loans || [];
-    const total = loans.reduce((s, l) => s + (parseFloat(l.balance) || 0), 0);
+    const cards = this.state.creditCards || [];
+    const total = loans.reduce((s, l) => s + (parseFloat(l.balance) || 0), 0)
+      + cards.reduce((sum, c) => sum + MoneyCards.balance(c), 0);
     const stats = document.getElementById('debtStats');
     if (stats) stats.innerHTML = `
       <div class="stat-card"><div class="stat-label">Total Outstanding Debt</div>
         <div class="stat-value mono" style="color:var(--accent-negative)">$${total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-        <div class="stat-subtext">${loans.length} active loan(s)</div></div>`;
+        <div class="stat-subtext">${loans.length} loan(s) · ${cards.length} credit card(s)</div></div>`;
 
     const list = document.getElementById('loanList');
     if (list) {
       if (!loans.length) {
-        list.innerHTML = '<div style="color:var(--text-muted); padding:1rem 0; text-align:center;">No loans yet. Click "+ Add Loan".</div>';
+        list.innerHTML = cards.length ? '' : '<p class="mt-card-note">No debts yet. Add a loan or credit card to get started.</p>';
       } else {
         list.innerHTML = loans.map(l => {
           const bal = parseFloat(l.balance) || 0;
@@ -3519,15 +3527,207 @@ class MoneyTrackerApp {
       }
     }
 
+    this.renderCreditCards(cards);
     const simControls = document.getElementById('loanSimControls');
     if (simControls) {
       if (loans.length > 0) {
         simControls.innerHTML = this.buildSimControlsHTML(loans);
         this.onSimLoanChange();
       } else {
-        simControls.innerHTML = '';
+        simControls.innerHTML = cards.length ? '<p class="mt-card-note">This simulator is for fixed-term loans. Credit cards have their own estimate under Your Debts.</p>' : '';
       }
     }
+  }
+
+  creditCardDate(date) {
+    return MoneyCards.validDate(date)
+      ? new Intl.DateTimeFormat('en-US', {month:'short', day:'numeric', year:'numeric', timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z'))
+      : 'Not set';
+  }
+
+  creditCardEstimateHTML(card, today) {
+    const p = MoneyCards.estimate(card, today);
+    const dollars = n => moneyUSD.format(n / 100);
+    const cautions = {
+      expired:'The promo deadline shown here has arrived. Check the latest statement for any interest charged.',
+      update_dates:'Update the statement date and next due date to refresh this estimate.',
+      no_slots:'No scheduled payment falls before the promo expires. A separate earlier payment may be needed.',
+      under_minimum:'This plan is below the statement minimum. Increase the planned payment.',
+      no_share:'Enter how much of each payment you expect to reach the promo to see a payoff estimate.',
+      invalid_share:'The amount going to the promo cannot exceed the whole payment.',
+      no_payment:'Enter a planned monthly payment to see an estimate.',
+      interest_only:'The planned payment doesn’t reduce the regular balance at this interest rate.',
+      promo_shortfall:'At this pace, about '+dollars(p.promoLeft)+' of the promo balance would remain at expiration. Deferred interest could be charged.',
+      range:'No full payoff within this estimate’s range. Check the payment amount and interest rate.'
+    };
+    const urgent = ['expired','no_slots','under_minimum','promo_shortfall','interest_only'].includes(p.reason);
+    return `
+      ${p.target !== null ? `<p class="mt-card-note"><strong>${dollars(p.target)} per payment needs to reach the promo</strong> across ${p.slots} payment${p.slots === 1 ? '' : 's'} before expiration. This is not the total card payment.</p>` : ''}
+      ${p.promoPayoff ? `<p class="mt-card-note">Estimated promo payoff: <strong>${this.creditCardDate(p.promoPayoff)}</strong></p>` : ''}
+      ${p.payoff ? `<p class="mt-card-note">Estimated full payoff: <strong>${this.creditCardDate(p.payoff)}</strong></p>` : ''}
+      ${cautions[p.reason] ? `<p class="mt-card-note ${urgent?'mt-credit-alert':''}">${cautions[p.reason]}</p>` : ''}
+    `;
+  }
+
+  renderCreditCards(cards) {
+    const list = document.getElementById('creditCardList');
+    if (!list) return;
+    const today = MoneyPlan.localDate(new Date());
+    list.innerHTML = cards.map(c => `
+      <article class="mt-credit-entry">
+        <div class="mt-credit-heading">
+          <h4>${this.escapeHtml(c.name)}</h4>
+          <div class="mt-card-actions">
+            <strong class="mono">${moneyUSD.format(MoneyCards.balance(c))}</strong>
+            <button class="btn btn-sm" data-action="openCreditCardEditor" data-card-id="${this.escapeHtml(c.id)}" aria-label="Edit ${this.escapeHtml(c.name)}">Edit</button>
+          </div>
+        </div>
+        <p class="mt-card-note">Credit card · Statement as of ${this.creditCardDate(c.asOf)}</p>
+        <dl class="mt-credit-facts">
+          <dt>Regular balance · ${Number(c.apr) || 0}% APR</dt><dd class="mono">${moneyUSD.format(Number(c.regularBalance) || 0)}</dd>
+          ${c.promo ? `<dt>Deferred-interest balance</dt><dd class="mono">${moneyUSD.format(Number(c.promo.balance) || 0)}</dd>` : ''}
+          <dt>Statement minimum</dt><dd class="mono">${moneyUSD.format(Number(c.minimumPayment) || 0)}</dd>
+          <dt>Payment due</dt><dd>${this.creditCardDate(c.dueDate)}</dd>
+          <dt>Planned monthly payment</dt><dd class="mono">${moneyUSD.format(Number(c.plannedPayment ?? c.minimumPayment) || 0)}</dd>
+        </dl>
+        ${c.promo && Number(c.promo.balance) > 0 ? `
+          <div class="mt-credit-panel">
+            <strong>Promo expires ${this.creditCardDate(c.promo.expires)}</strong>
+            ${c.promo.deferredInterest != null ? `<p class="mt-card-note">${moneyUSD.format(Number(c.promo.deferredInterest) || 0)} in deferred interest on this statement. Not part of the balance above; it can grow before expiration.</p>` : ''}
+            ${this.creditCardEstimateHTML(c, today)}
+          </div>` : this.creditCardEstimateHTML(c, today)}
+      </article>`).join('') + (cards.length ? `
+        <p class="mt-card-note">Card estimates assume no new charges, a steady payment, monthly interest and the split you enter. Your issuer may split payments differently. Update the balances from each statement; a checking CSV can’t tell how the card applied your payment.</p>
+        <p class="mt-card-note">Cards are tracked separately from the loan snowball. Keep one payment per card in Calendar → Manage recurring for the Checking forecast. Saving a card here doesn’t create a second bill.</p>` : '');
+  }
+
+  openCreditCardEditor(btn) {
+    const cards = this.state.creditCards || [];
+    const id = btn?.dataset.cardId;
+    const card = cards.find(c => c.id === id);
+    if (id && !card) return;
+    const today = MoneyPlan.localDate(new Date());
+    const c = card || {name:'', asOf:today};
+    const esc = v => this.escapeHtml(String(v ?? ''));
+    const field = (label, name, type, value, options='') =>
+      `<label><span class="stat-label">${label}</span><input name="${name}" type="${type}" value="${esc(value)}" ${options}></label>`;
+    const money = 'min="0" max="999999999" step="0.01" inputmode="decimal"';
+    const date = 'min="1900-01-01" max="2200-12-31" required';
+    this.openModal(`
+      <div class="modal-overlay active">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mtCreditTitle" style="max-width:540px;">
+          <h2 id="mtCreditTitle">${card ? 'Edit Credit Card' : 'Add Credit Card'}</h2>
+          <p class="mt-card-note">One card, one payment. Use your latest statement. A credit card doesn’t need a loan term.</p>
+          <form id="mtCreditForm" class="mt-credit-form">
+            ${field('Card name','name','text',c.name,'required maxlength="90" placeholder="e.g. Store card"')}
+            <div class="mt-credit-fields">
+              ${field('Statement date','asOf','date',c.asOf,date)}
+              ${field('Next payment due','dueDate','date',c.dueDate,date)}
+              ${field('Regular balance ($)','regularBalance','number',c.regularBalance,money+' required')}
+              ${field('Regular purchase APR (%)','apr','number',c.apr,'min="0" max="100" step="0.001" inputmode="decimal" required')}
+              ${field('Statement minimum ($)','minimumPayment','number',c.minimumPayment,money+' required')}
+              ${field('Planned monthly payment ($)','plannedPayment','number',c.plannedPayment,money+' placeholder="Use statement minimum"')}
+            </div>
+            <label class="mt-credit-toggle"><input type="checkbox" name="hasPromo" ${c.promo?'checked':''}> Has a deferred-interest promotion</label>
+            <fieldset id="mtCreditPromo" ${c.promo?'':'hidden disabled'}>
+              <legend>Deferred-interest promotion</legend>
+              <p class="mt-card-note">Enter this balance separately. Don’t include it in the regular balance above.</p>
+              <div class="mt-credit-fields">
+                ${field('Promo payoff balance ($)','promoBalance','number',c.promo?.balance,money+' required')}
+                ${field('Promo expiration date','expires','date',c.promo?.expires,date)}
+                ${field('Deferred interest so far ($)','deferredInterest','number',c.promo?.deferredInterest,money+' placeholder="Optional"')}
+                ${field('Of each payment, to promo ($)','plannedShare','number',c.promo?.plannedShare,money+' placeholder="Optional"')}
+              </div>
+              <p class="mt-card-note">Only fill in the payment split if you want to model that amount reaching the promo. This doesn’t change how the issuer applies payments.</p>
+            </fieldset>
+            <div class="mt-credit-panel" data-credit-preview hidden aria-label="Payoff preview">
+              <strong>Payoff preview</strong>
+              <div data-credit-preview-content></div>
+            </div>
+            <p class="mt-credit-error" role="alert" hidden></p>
+            <div class="mt-card-actions">
+              ${card?'<button type="button" class="btn btn-sm btn-danger" data-credit-delete>Delete card</button>':''}
+              <button type="button" class="btn" data-action="closeModal">Cancel</button>
+              <button type="submit" class="btn btn-primary">${card?'Save card':'Add card'}</button>
+            </div>
+          </form>
+        </div>
+      </div>`);
+    const form = document.getElementById('mtCreditForm');
+    const promo = document.getElementById('mtCreditPromo');
+    const value = k => form.elements.namedItem(k).value.trim();
+    const number = k => form.elements.namedItem(k).valueAsNumber;
+    const optional = k => value(k) === '' ? null : number(k);
+    const error = form.querySelector('[role="alert"]');
+    const fail = (message, key) => {
+      error.textContent = message;
+      error.hidden = false;
+      if (key) form.elements.namedItem(key).focus();
+    };
+    const read = () => ({
+      name:value('name'), asOf:value('asOf'), dueDate:value('dueDate'),
+      regularBalance:number('regularBalance'), apr:number('apr'),
+      minimumPayment:number('minimumPayment'), plannedPayment:optional('plannedPayment'),
+      promo:form.elements.hasPromo.checked ? {
+        balance:number('promoBalance'), expires:value('expires'),
+        deferredInterest:optional('deferredInterest'), plannedShare:optional('plannedShare')
+      } : null
+    });
+    const preview = () => {
+      const data = read();
+      const panel = form.querySelector('[data-credit-preview]');
+      const ready = [data.regularBalance,data.apr,data.minimumPayment].every(Number.isFinite) &&
+        data.dueDate && data.asOf && (!data.promo || Number.isFinite(data.promo.balance) && data.promo.expires);
+      panel.hidden = !ready;
+      if (ready) {
+        const total = moneyUSD.format(MoneyCards.balance(data));
+        const result = this.creditCardEstimateHTML(data, today);
+        panel.querySelector('[data-credit-preview-content]').innerHTML =
+          '<p class="mt-card-note">Total card balance: <strong>' + total + '</strong></p>' + result;
+      }
+    };
+    form.addEventListener('input', () => { error.hidden = true; preview(); });
+    form.elements.hasPromo.addEventListener('change', () => {
+      promo.hidden = promo.disabled = !form.elements.hasPromo.checked;
+      preview();
+    });
+    const finish = (next, message) => {
+      this.state.creditCards = next;
+      if (!this._flushState()) {
+        this.state.creditCards = cards;
+        fail('The card could not be saved on this device. Your previous data is unchanged.');
+        return;
+      }
+      this.closeModal();
+      this.refreshCurrentView();
+      this.showToast(message);
+    };
+    preview();
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (!form.reportValidity()) return;
+      if (!value('name')) return fail('Enter a name for the card.', 'name');
+      const asOf = value('asOf'), dueDate = value('dueDate');
+      if (!MoneyCards.validDate(asOf) || asOf > today) return fail('Use the actual statement date, not a future date.', 'asOf');
+      if (!MoneyCards.validDate(dueDate) || dueDate <= asOf) return fail('The next due date must be after the statement date.', 'dueDate');
+      const minimumPayment = number('minimumPayment'), plannedPayment = optional('plannedPayment');
+      if (plannedPayment !== null && plannedPayment < minimumPayment) return fail('Enter a planned payment at least as large as the statement minimum.', 'plannedPayment');
+      let promoTerms = null;
+      if (form.elements.hasPromo.checked) {
+        const expires = value('expires'), plannedShare = optional('plannedShare');
+        if (!MoneyCards.validDate(expires)) return fail('Enter the promo expiration date.', 'expires');
+        if (plannedShare !== null && plannedShare > (plannedPayment ?? minimumPayment)) return fail('Only part or all of the card payment can go to the promo.', 'plannedShare');
+        promoTerms = {balance:number('promoBalance'), expires, deferredInterest:optional('deferredInterest'), plannedShare};
+      }
+      const data = {...read(), id:card?.id || 'card_' + crypto.randomUUID(), promo:promoTerms};
+      const next = card ? cards.map(x => x.id === card.id ? data : x) : [...cards, data];
+      finish(next, card?'Credit card updated':'Credit card added');
+    });
+    form.querySelector('[data-credit-delete]')?.addEventListener('click', () => {
+      if (!confirm('Delete this saved credit card? Your transactions and recurring bills won’t change.')) return;
+      finish(cards.filter(x => x.id !== card.id), 'Credit card deleted');
+    });
+    form.elements.namedItem('name').focus({preventScroll:true});
   }
 
   buildSimControlsHTML(loans) {
@@ -7054,7 +7254,7 @@ class MoneyTrackerApp {
 }
 
 
-const MONEY_UI_ACTIONS = new Set(["addBracketRow", "addNewRule", "bulkLockSelected", "bulkSoftDeleteSelected", "bulkToggleLockSelected", "bulkUnlockSelected", "cancelRuleEdit", "changeMonth", "clearPendingItem", "clearSelection", "closeDrawer", "closeModal", "commitImport", "deleteLoan", "deleteProfile", "deleteRecurringFromEdit", "deleteRecurringGroup", "deleteRule", "deleteScenario", "deleteTaxState", "deleteVault", "editRule", "emptyTrash", "hardDeletePending", "makeTransactionRecurring", "openPaycheckEdit", "resetPaycheckEdit", "moveRuleDown", "moveRuleUp", "newTaxState", "openAddLoanModal", "openAddPendingModal", "openAddScenarioModal", "openEditBalanceModal", "openEditLoanModal", "openEditRecurringModal", "openEditScenarioModal", "openEditVaultModal", "openImportWizard", "openManageRecurringModal", "openReconcileModal", "openRecurringModal", "openReminderListModal", "openRulesModal", "openSettingsModal", "openTaxBracketModal", "openTransferModal", "openTrashModal", "openVaultModal", "openVaultTransferModal", "permanentlyDeleteTransaction", "recalculateVaultsAndSync", "removeBracketRow", "renderCalendarChart", "renderCharts", "resetTaxBrackets", "restoreTransaction", "saveEditedBalance", "saveEditedLoan", "saveEditedScenario", "saveEditedVault", "saveLoan", "savePendingItem", "saveReconcileItems", "saveRecurringForm", "saveScenario", "saveTaxBrackets", "saveVault", "saveVaultTransfer", "softDeleteTransaction", "startBankSync", "switchProfile", "switchTab", "syncForecaster", "toggleDensity", "toggleLockedFilter", "triggerCsvUpload", "trimRecurringAndClose"]);
+const MONEY_UI_ACTIONS = new Set(["openCreditCardEditor", "addBracketRow", "addNewRule", "bulkLockSelected", "bulkSoftDeleteSelected", "bulkToggleLockSelected", "bulkUnlockSelected", "cancelRuleEdit", "changeMonth", "clearPendingItem", "clearSelection", "closeDrawer", "closeModal", "commitImport", "deleteLoan", "deleteProfile", "deleteRecurringFromEdit", "deleteRecurringGroup", "deleteRule", "deleteScenario", "deleteTaxState", "deleteVault", "editRule", "emptyTrash", "hardDeletePending", "makeTransactionRecurring", "openPaycheckEdit", "resetPaycheckEdit", "moveRuleDown", "moveRuleUp", "newTaxState", "openAddLoanModal", "openAddPendingModal", "openAddScenarioModal", "openEditBalanceModal", "openEditLoanModal", "openEditRecurringModal", "openEditScenarioModal", "openEditVaultModal", "openImportWizard", "openManageRecurringModal", "openReconcileModal", "openRecurringModal", "openReminderListModal", "openRulesModal", "openSettingsModal", "openTaxBracketModal", "openTransferModal", "openTrashModal", "openVaultModal", "openVaultTransferModal", "permanentlyDeleteTransaction", "recalculateVaultsAndSync", "removeBracketRow", "renderCalendarChart", "renderCharts", "resetTaxBrackets", "restoreTransaction", "saveEditedBalance", "saveEditedLoan", "saveEditedScenario", "saveEditedVault", "saveLoan", "savePendingItem", "saveReconcileItems", "saveRecurringForm", "saveScenario", "saveTaxBrackets", "saveVault", "saveVaultTransfer", "softDeleteTransaction", "startBankSync", "switchProfile", "switchTab", "syncForecaster", "toggleDensity", "toggleLockedFilter", "triggerCsvUpload", "trimRecurringAndClose"]);
 const moneyUiHandlers = {
 click: {
 h0(event) { app.shareProfileFile(); },

@@ -958,7 +958,13 @@ const ForecasterUI = (() => {
           ?[{id:'demo-car',label:'Sample first car',balanceCents:400000,apr:6,requiredCents:30000},
             {id:'demo-other-car',label:'Sample second car',balanceCents:900000,apr:7,requiredCents:40000}]
           :loans().map(l=>({id:String(l.id),...debtTerms(l,app)})).filter(l=>l.balanceCents>0);
+        const before = root.lastElementChild;
         MoneySnowball.render(root,debts,sample?demoSnowball:snowballState,rangeStart());
+        const snowball = root.lastElementChild;
+        if (!sample && st.creditCards?.length && snowball !== before && snowball.matches('.mp-snowball')) {
+          const note = el('p','mp-muted','Credit cards with separate balance tracking have their own payoff estimates in Debt Payoff. They are not included in this loan snowball.');
+          snowball.insertBefore(note, snowball.firstElementChild.nextSibling);
+        }
       }
       if(pane)root.append(pane);
       if(active){

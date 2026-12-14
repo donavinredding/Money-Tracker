@@ -1249,3 +1249,27 @@ select option {
 .paycheck-edit-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; margin-top: .7rem; }
 .paycheck-edit-actions .btn { min-height: 44px; }
 #paycheckEditError { color: var(--accent-negative); }
+
+/* Debt Payoff: credit-card statements */
+.mt-debt-header,.mt-card-actions,.mt-credit-heading {display:flex;align-items:center;justify-content:space-between;gap:.55rem;flex-wrap:wrap}
+.mt-debt-header {margin-bottom:1rem}
+.mt-card-actions {justify-content:flex-start}
+.mt-credit-entry {border-top:1px solid var(--border-subtle);padding:.9rem 0}
+.mt-credit-entry:first-child {border-top:0}
+.mt-credit-heading h4 {margin:0;min-width:0;overflow-wrap:anywhere}
+.mt-credit-heading strong {color:var(--accent-negative)}
+.mt-credit-facts {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem .65rem;margin:.65rem 0;font-size:.88rem}
+.mt-credit-facts dt {color:var(--text-muted);margin:0}
+.mt-credit-facts dd {margin:0;text-align:right}
+.mt-credit-panel {padding:.65rem .75rem;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--bg-base);margin:.65rem 0}
+.mt-credit-alert {color:var(--accent-pending);font-weight:600}
+.mt-card-note {font-size:.85rem;line-height:1.5;color:var(--text-muted);margin:.45rem 0}
+.mt-credit-form {display:grid;gap:.75rem}
+.mt-credit-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}
+.mt-credit-fields input {min-width:0;width:100%}
+.mt-credit-form fieldset {min-width:0;padding:.65rem;border:1px solid var(--border-subtle);border-radius:var(--radius-sm)}
+.mt-credit-form fieldset legend {padding:0 .3rem}
+.mt-credit-toggle {display:flex;gap:.5rem;align-items:center}
+.mt-credit-toggle input {width:auto;min-height:0}
+.mt-credit-error {margin:0;color:var(--accent-negative)}
+@media(max-width:460px){.mt-credit-fields{grid-template-columns:1fr}.mt-credit-heading{align-items:start}}
