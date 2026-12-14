@@ -1167,8 +1167,8 @@ class MoneyTrackerApp {
             
             ${guessStr && guessStr !== currentAmount ? `
               <div style="font-size:0.8rem; color:var(--text-muted); margin-top:0.5rem; display:flex; justify-content:space-between; align-items:center;">
-                <span>Average of last 3: <strong>$${guessStr}</strong></span>
-                <button class="btn btn-sm" data-ui-click="h13" data-ui-value="${this.escapeHtml(guessStr)}" style="padding:2px 6px; font-size:0.7rem;">Use Guess</button>
+                <span>Recent average: <strong>$${guessStr}</strong></span>
+                <button class="btn btn-sm" data-ui-click="h13" data-ui-value="${this.escapeHtml(guessStr)}" style="padding:2px 6px; font-size:0.7rem;">Use average</button>
               </div>
             ` : ''}
           </div>
@@ -6483,18 +6483,18 @@ class MoneyTrackerApp {
             <option value="CHECKING" ${v.account === 'CHECKING' ? 'selected' : ''}>Checking</option>
             <option value="SAVINGS" ${v.account === 'SAVINGS' ? 'selected' : ''}>Savings</option>
           </select></div>
-          <div><label class="stat-label">Category</label><select id="recCategory">${catOpts}</select></div>
+          <div><label class="stat-label">Category</label><select id="recCategory" data-ui-change="h12">${catOpts}</select></div>
           
-          <!-- NEW AMOUNT FIELD WITH GUESS AND +/- BUTTON -->
+          <!-- Recurring amount and history-based average -->
           <div>
             <label class="stat-label">Amount ($)</label>
             <div style="display:flex; gap:0.5rem; align-items:center;">
-              <input type="number" step="0.01" id="recAmount" value="${v.amount !== '' ? Number(v.amount).toFixed(2) : ''}" style="flex:1;">
+              <input type="number" step="0.01" id="recAmount" data-ui-change="h12" ${v.category === 'Income' ? 'min="0"' : ''} value="${v.amount === '' ? '' : (v.category === 'Income' ? Math.abs(Number(v.amount)) : Number(v.amount)).toFixed(2)}" style="flex:1; min-width:0;">
               
               <!-- NEW +/- BUTTON -->
-              <button class="btn btn-sm" data-ui-click="h22" style="padding:0 10px; font-weight:bold; font-size:1rem;" title="Flip between Income (+) and Expense (-)">+/-</button>
+              <button class="btn btn-sm" data-ui-click="h22" style="${v.category === 'Income' ? 'display:none;' : ''}padding:0 10px; font-weight:bold; font-size:1rem;" title="Flip between Income (+) and Expense (-)">+/-</button>
               
-              <button class="btn btn-sm" data-ui-click="h23" style="border-color:var(--accent-primary); color:var(--accent-primary);" title="Calculate average from past transactions">🔮 Guess</button>
+              <button class="btn btn-sm" data-ui-click="h23" style="border-color:var(--accent-primary); color:var(--accent-primary);" title="Fill the amount using up to 3 recent transactions that match the description">Use average</button>
             </div>
           </div>
 
@@ -6550,10 +6550,24 @@ class MoneyTrackerApp {
     if (wrapper) wrapper.style.display = isChecked ? 'block' : 'none';
   }
 
+  syncRecurringIncomeAmount() {
+    const input = document.getElementById('recAmount');
+    if (!input) return;
+    const income = document.getElementById('recCategory')?.value === 'Income';
+    const sign = input.parentElement.querySelector('[data-ui-click="h22"]');
+    if (sign) sign.style.display = income ? 'none' : '';
+    if (!income) {
+      input.removeAttribute('min');
+      return;
+    }
+    input.min = '0';
+    if (input.valueAsNumber < 0) input.value = Math.abs(input.valueAsNumber).toFixed(2);
+  }
+
   guessRecurringAmount() {
     const desc = document.getElementById('recDesc')?.value.trim();
     if (!desc) {
-      this.showToast('Enter a description first so the app knows what to guess.');
+      this.showToast('Enter a description first to find matching transactions.');
       return;
     }
 
@@ -6564,7 +6578,7 @@ class MoneyTrackerApp {
       .slice(0, 3);
 
     if (pastTxs.length === 0) {
-      this.showToast('No past transactions found with this name.');
+      this.showToast('No matching transactions to average.');
       return;
     }
 
@@ -6579,7 +6593,7 @@ class MoneyTrackerApp {
     const amtEl = document.getElementById('recAmount');
     if (amtEl) amtEl.value = finalAmt.toFixed(2);
 
-    this.showToast(`Guessed average from ${pastTxs.length} past transactions.`);
+    this.showToast(`Filled from ${pastTxs.length} matching ${pastTxs.length === 1 ? 'transaction' : 'transactions'}. Save to apply.`);
   }
 
   toggleAmountSign(inputId) {
@@ -6656,7 +6670,8 @@ class MoneyTrackerApp {
     const desc = document.getElementById('recDesc').value.trim();
     const acc = document.getElementById('recAccount').value;
     const cat = document.getElementById('recCategory').value;
-    const amt = parseFloat(document.getElementById('recAmount').value);
+    const entered = parseFloat(document.getElementById('recAmount').value);
+    const amt = cat === 'Income' ? Math.abs(entered) : entered;
     const start = document.getElementById('recStart').value;
     const interval = Math.max(1, parseInt(document.getElementById('recInterval').value) || 1);
     const freq = document.getElementById('recFreq').value;
@@ -6682,6 +6697,10 @@ class MoneyTrackerApp {
       const previous = this.state.transactions.find(t => t.status === 'estimated' && t.groupId === finalGroupId)?.ruleConfig;
       for (const key of ['amountOverrides', 'paycheckOverrides', 'skippedDates', 'dismissedDates']) {
         if (previous?.[key]) ruleConfig[key] = previous[key];
+      }
+      if (cat === 'Income' && ruleConfig.amountOverrides) {
+        ruleConfig.amountOverrides = Object.fromEntries(Object.entries(ruleConfig.amountOverrides)
+          .map(([date, amount]) => [date, Number.isFinite(amount) ? Math.abs(amount) : amount]));
       }
       this.state.transactions = this.state.transactions.filter(
         t => !(t.status === 'estimated' && t.groupId === finalGroupId)
@@ -6961,7 +6980,7 @@ h18(event) { app.toggleAmountSign('pendingAmount'); },
 h19(event) { app.showToast('✅ Balances match perfectly!'); },
 h20(event) { app.addReconcileItemRow(); },
 h21(event) { this.parentElement.remove(); app.updateReconcileGap();; },
-h22(event) { app.toggleAmountSign('recAmount'); },
+h22(event) { if (document.getElementById('recCategory')?.value !== 'Income') app.toggleAmountSign('recAmount'); },
 h23(event) { app.guessRecurringAmount(); },
 h24(event) { app.openStorageFullModal(); },
 h25(event) { app.dismissStorageBanner(); }
@@ -6989,7 +7008,8 @@ h7(event) { app.onScenarioTypeChange(); },
 h8(event) { app.updateScenarioPreview(); },
 h9(event) { app.onScenarioLoanChange(); },
 h10(event) { app.toggleReminderInput(); },
-h11(event) { app.onRecurringEndTypeChange(); }
+h11(event) { app.onRecurringEndTypeChange(); },
+h12(event) { app.syncRecurringIncomeAmount(); }
 },
 mouseenter: {
 h0(event) { app.showLegendTooltip(event, this.dataset.uiValue); }
