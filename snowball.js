@@ -164,8 +164,8 @@
     const end=Math.max(base.months.length,snowball.months.length)-1;
     const wrap=add(parent,'div','mp-plot mp-snow-plot');
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-    svg.setAttribute('viewBox','0 0 420 192');svg.setAttribute('role','img');
-    svg.setAttribute('aria-label','Remaining debt by month: minimum payments compared with the snowball. Dots mark estimated snowball payoffs.');
+    svg.setAttribute('viewBox','0 0 420 192');svg.setAttribute('role','group');
+    svg.setAttribute('aria-label','Remaining debt by month: minimum payments compared with the snowball. Select a dot to inspect an estimated payoff.');
     const draw=(tag,attrs,copy)=>{
       const n=document.createElementNS(svg.namespaceURI,tag);
       for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);
@@ -194,29 +194,56 @@
       }
       draw('path',{d:points.join(' '),class:'mp-series mp-series-'+key,'vector-effect':'non-scaling-stroke'});
     }
-    for(const m of new Set(snowball.accounts.map(d=>d.monthPaid).filter(Boolean))){
+    const markers=[];
+    const payoffMonths=[...new Set(snowball.accounts.map(d=>d.monthPaid).filter(Boolean))].sort((a,b)=>a-b);
+    for(const m of payoffMonths){
+      const names=snowball.accounts.filter(d=>d.monthPaid===m).map(d=>d.label).join(', ');
+      const caption=names+' paid off · '+monthAt(state.first,m);
+      const marker=draw('g',{class:'mp-snow-payoff',role:'button',tabindex:'0','aria-label':caption,'aria-pressed':'false'});
       const dot=draw('circle',{cx:x(m),cy:y(rowValue(snowball,m)),r:5,class:'mp-payoff-dot mp-series-plan'});
       const title=document.createElementNS(svg.namespaceURI,'title');
-      title.textContent=snowball.accounts.filter(d=>d.monthPaid===m).map(d=>d.label).join(', ')+' paid off · '+monthAt(state.first,m);
-      dot.append(title);
+      title.textContent=caption;
+      marker.append(title,dot);
+      marker.addEventListener('keydown',event=>{
+        if(event.key!=='Enter'&&event.key!==' ')return;
+        event.preventDefault();
+        inspect(m);
+      });
+      marker.addEventListener('click',event=>{if(event.detail===0)inspect(m);});
+      markers.push({m,names,marker,dot});
     }
+    // Expand touch targets without covering neighboring markers. When two
+    // dots are close, select the nearest visible center rather than the last
+    // circle drawn. Use CSS-pixel distances at the current chart size.
+    svg.addEventListener('click',event=>{
+      if(event.detail===0)return;
+      let nearest=null, distance=22;
+      for(const entry of markers){
+        const {left,top,width,height}=entry.dot.getBoundingClientRect();
+        const candidate=Math.hypot(event.clientX-(left+width/2),event.clientY-(top+height/2));
+        if(candidate<=distance){nearest=entry;distance=candidate;}
+      }
+      if(nearest)inspect(nearest.m);
+    });
     draw('text',{x:left,y:180,class:'mp-axis mp-tick'},'Start');
     draw('text',{x:right,y:180,'text-anchor':'end',class:'mp-axis mp-tick'},end?monthAt(state.first,end):'');
     const cursor=draw('line',{x1:left,x2:left,y1:27,y2:157,class:'mp-date-line'});
     wrap.append(svg);
     const key=add(parent,'div','mp-key');
-    add(key,'span','mp-key-base','Minimums only');add(key,'span','mp-key-plan','Snowball');add(key,'span','mp-key-payoff','Debt paid off');
+    add(key,'span','mp-key-base','Minimums only');add(key,'span','mp-key-plan','Snowball');add(key,'span','mp-key-payoff','Tap a dot for payoff details');
     const panel=add(parent,'div','mp-snow-inspect');
     const label=add(panel,'label','mp-field');add(label,'span','','Inspect a payoff month');
     const slider=add(label,'input');slider.type='range';slider.min='0';slider.max=String(end);slider.step='1';slider.disabled=!end;
-    const summary=add(panel,'p','mp-muted');
+    const summary=add(panel,'p','mp-muted');summary.setAttribute('role','status');
     function inspect(i){
       state.selectedMonth=i;slider.value=String(i);cursor.setAttribute('x1',x(i));cursor.setAttribute('x2',x(i));
       const when=i?monthAt(state.first,i):'Starting balances';
       slider.setAttribute('aria-valuetext',when);
+      for(const entry of markers)entry.marker.setAttribute('aria-pressed',String(entry.m===i));
+      const payoff=markers.find(entry=>entry.m===i);
       const a=rowValue(base,i),b=rowValue(snowball,i);
       const payments=snowball.months[i]?.payments.filter(p=>p.extra>0)||[];
-      summary.textContent=when+' · Minimums: '+(a===null?'not estimated':money(a))+' · Snowball: '+money(b)
+      summary.textContent=when+(payoff?' · Paid off: '+payoff.names:'')+' · Minimums: '+(a===null?'not estimated':money(a))+' · Snowball: '+money(b)
         +(payments.length?' · Extra to '+payments.map(p=>debts.find(d=>d.id===p.id).label+' '+money(p.extra)).join(', '):'');
     }
     slider.addEventListener('input',()=>inspect(Number(slider.value)));

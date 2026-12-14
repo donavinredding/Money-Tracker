@@ -27,7 +27,7 @@ console.log('Model: strict budget, same-month partial rollover, min vs snowball,
 (async()=>{
  const b=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_BIN,args:['--no-sandbox']});
  try{for(const width of [320,390,1440]){
-   const p=await b.newPage({viewport:{width,height:920}});p.setDefaultTimeout(8000);
+   const p=await b.newPage({viewport:{width,height:920},hasTouch:width<769});p.setDefaultTimeout(8000);
    const errors=[];p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(/Tab render error/.test(m.text()))errors.push(m.text());});
    await p.goto(process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/');
    await p.evaluate(()=>{
@@ -46,8 +46,25 @@ console.log('Model: strict budget, same-month partial rollover, min vs snowball,
    assert.match(await result.innerText(),/Debt-free in 5 months[\s\S]*\$700\.00 total monthly debt budget/);
    assert.match(await result.innerText(),/Car One · .*\(2 months\)[\s\S]*\$300\.00\/mo freed[\s\S]*\$700\.00 to Car Two next month/);
    assert.equal(await scope.locator('svg circle').count(),2);
-   await scope.getByRole('slider',{name:'Inspect a payoff month'}).press('ArrowRight');
-   await scope.getByRole('slider',{name:'Inspect a payoff month'}).press('ArrowRight');
+   const one=scope.getByRole('button',{name:/Car One paid off/});
+   const two=scope.getByRole('button',{name:/Car Two paid off/});
+   const slider=scope.getByRole('slider',{name:'Inspect a payoff month'});
+   if(width<769){
+     await one.scrollIntoViewIfNeeded();
+     const box=await one.boundingBox();
+     // A finger can land just outside the small visible ring.
+     await p.touchscreen.tap(box.x+box.width/2,box.y+box.height/2+13);
+   }else await one.click();
+   assert.equal(await slider.inputValue(),'2');
+   assert.equal(await one.getAttribute('aria-pressed'),'true');
+   assert.match(await scope.locator('.mp-snow-inspect p').innerText(),/Paid off: Car One/);
+   await two.press('Enter');
+   assert.equal(await slider.inputValue(),'5');
+   assert.equal(await two.getAttribute('aria-pressed'),'true');
+   assert.match(await scope.locator('.mp-snow-inspect p').innerText(),/Paid off: Car Two/);
+   await one.press('Space');
+   assert.equal(await slider.inputValue(),'2');
+   await slider.press('ArrowRight');
    assert.match(await scope.locator('.mp-snow-inspect p').innerText(),/Extra to Car Two \$500\.00/);
    await scope.getByRole('button',{name:'Move Car Two earlier'}).click();
    assert.match(await result.innerText(),/Car One · .*\(4 months\)/);
