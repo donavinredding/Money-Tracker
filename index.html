@@ -4,22 +4,28 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src https://gxlpmwepweujpbumyqvb.supabase.co; base-uri 'none'; object-src 'none'; form-action 'none'">
-  <title>Money Tracker</title>
+  <title>CSV MONEY TRACKER</title>
   
-  <link rel="icon" type="image/webp" href="csvmoneytracker.webp">
-  <link rel="stylesheet" href="style.css?v=remake-1">
-  <link rel="stylesheet" href="forecaster.css?v=20261214-21">
+  <!-- Add your favicon icon here -->
+  <link rel="icon" type="image/png" href="csvmoneytracker.webp">
+  <!-- Alternatively, if you use an SVG icon: -->
+  <!-- <link rel="icon" type="image/svg+xml" href="favicon.svg"> -->
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
 </head>
 
 <body>
 
   <div id="storageWarningBanner" class="storage-warning-banner" style="display:none;">
     <span>⚠ Storage <span class="storage-pct">0%</span> full — <span class="storage-used">0 MB</span></span>
-    <button data-ui-click="h5">Manage</button>
-    <button data-ui-click="h24">Trim</button>
-    <button data-ui-click="h25">✕</button>
+    <button onclick="app.openSettingsModal('storage')">Manage</button>
+    <button onclick="app.openStorageFullModal()">Trim</button>
+    <button onclick="app.dismissStorageBanner()">✕</button>
   </div>
 
   <div class="sticky-header">
@@ -29,38 +35,33 @@
           stroke-width="2">
           <polygon points="12 2 2 12 12 22 22 12 12 2"></polygon>
         </svg>
-        <span>Money Tracker</span>
+        <span>CSV MONEY TRACKER</span>
       </div>
   
-      <details class="money-header-disclosure money-manage-disclosure">
-        <summary class="btn btn-sm">Manage</summary>
-        <div class="money-header-actions">
-          <button class="btn btn-sm" id="notificationBellBtn" data-action="openReminderListModal" aria-label="Upcoming Reminders" title="Upcoming Reminders" style="position:relative; display:none;">
-            🔔 <span id="notificationBadge" style="position:absolute; top:-5px; right:-5px; background:var(--accent-negative); color:white; border-radius:50%; padding:2px 5px; font-size:10px; font-weight:bold;">0</span>
-          </button>
-          <button class="btn btn-sm" data-action="openImportWizard" title="Import bank CSV file">📥 Import CSV</button>
-          <button class="btn btn-sm" data-action="openTransferModal" title="Share or move profile">↔️ Transfer</button>
-          <button class="btn btn-sm" id="moneyBackupButton" type="button">Cloud Backup</button>
-          <button class="btn btn-sm" data-action="openSettingsModal">⚙ Settings</button>
-          <div class="remake-calculators" aria-label="Optional calculators">
-            <span>Calculators</span>
-            <button class="btn btn-sm" data-action="switchTab" data-tab="paycheck">Paycheck estimator</button>
-            <button class="btn btn-sm" data-action="switchTab" data-tab="apy">Savings interest</button>
-          </div>
-          <input type="file" id="jsonInput" accept=".json" style="display:none">
-        </div>
-      </details>
+      <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+        <button class="btn btn-sm" id="notificationBellBtn" data-action="openReminderListModal" title="Upcoming Reminders" style="position:relative; display:none;">
+    🔔 <span id="notificationBadge" style="position:absolute; top:-5px; right:-5px; background:var(--accent-negative); color:white; border-radius:50%; padding:2px 5px; font-size:10px; font-weight:bold;">0</span>
+        </button>
+        <button class="btn btn-sm" data-action="openImportWizard" title="Import bank CSV file">📥 Import CSV</button>
+        <button class="btn btn-sm" data-action="openTransferModal" title="Share or move profile">↔️ Transfer</button>
+        <button class="btn btn-sm" data-action="openSettingsModal">⚙ Settings</button>
+        <input type="file" id="jsonInput" accept=".json" style="display:none">
+      </div>
     </header>
   
-    <nav class="nav-tabs" id="tabStrip" aria-label="Money Tracker sections">
-      <button class="tab-btn active" data-tab="dashboard" aria-current="page">Today</button>
-      <button class="tab-btn" data-tab="checking">Accounts</button>
-      <button class="tab-btn" data-tab="calendar">Calendar</button>
-      <button class="tab-btn" data-tab="forecaster">Plan</button>
+    <nav class="nav-tabs" id="tabStrip">
+  <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
+  <button class="tab-btn" data-tab="calendar">Calendar</button>
+  <button class="tab-btn" data-tab="checking">Checking</button>
+  <button class="tab-btn" data-tab="savings">Savings</button>
+  <button class="tab-btn" data-tab="forecaster">Forecaster</button>
+  <button class="tab-btn" data-tab="paycheck">Paycheck Calc</button>
+  <button class="tab-btn" data-tab="networth">Net Worth</button>
+  <button class="tab-btn" data-tab="debts">Debt Payoff</button>
+  <button class="tab-btn" data-tab="apy">APY Simulator</button>
     </nav>
   </div>
 
-  <nav id="accountStrip" aria-label="Account views" hidden></nav>
   <main id="mainContent">
     <!-- Content will be injected by app.js based on the active tab -->
   </main>
@@ -69,17 +70,7 @@
   <div id="modalContainer"></div>
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="money-tools.js?v=20261213-5"></script>
-  <script src="debt-math.js?v=20261213-6"></script>
-  <script src="planning-engine.js?v=20261214-19"></script>
-  <script src="payoff-forecast.js?v=20261214-20"></script>
-  <script src="snowball.js?v=20261214-25"></script>
-  <script src="debt-links.js?v=20261214-24"></script>
-  <script src="forecaster-ui.js?v=remake-1"></script>
-  <script src="credit-cards.js?v=20261214-23"></script>
-  <script src="app.js?v=remake-1"></script>
-  <script src="cloud-backup.js?v=remake-1"></script>
-  <script src="overlay-back.js?v=remake-1"></script>
+  <script src="app.js"></script>
 </body>
 
 </html>
