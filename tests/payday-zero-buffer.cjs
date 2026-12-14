@@ -23,6 +23,13 @@ for(const width of [320,390,1321]){
    const assertFits=async()=>assert.ok(await shown.locator('strong').evaluate(n=>{const r=document.createRange();r.selectNodeContents(n);return r.getClientRects().length===1&&r.getBoundingClientRect().right<=n.getBoundingClientRect().right+1;}),'amount fits on one line');
    assert.ok(await shown.locator('strong').evaluate(n=>parseFloat(getComputedStyle(n).fontSize)>innerWidth*.1),'larger headline amount');
    await assertFits();
+   const centered=await shown.evaluate(n=>{
+     const panel=n.getBoundingClientRect(), amount=n.querySelector('strong').getBoundingClientRect();
+     const neighbor=n.nextElementSibling.getBoundingClientRect();
+     return Math.abs(amount.x+amount.width/2-panel.x-panel.width/2)<2&&
+       Math.abs(amount.y+amount.height/2-neighbor.y-neighbor.height/2)<2;
+   });
+   assert.ok(centered,'standalone amount centered horizontally and vertically in its column');
    await page.evaluate(()=>{app.state.accounts.CHECKING.verifiedBalance=12543.21;app.renderPaydayPlan();});
    await assertFits();
    await page.evaluate(()=>{app.state.accounts.CHECKING.verifiedBalance=-55.11;app.renderPaydayPlan();});

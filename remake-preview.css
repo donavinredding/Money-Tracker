@@ -161,3 +161,14 @@
      allowance without growing the rail each time the toolbar reappears. */
   html[data-android-viewport] { --mt-rail-safe:min(8px, env(safe-area-max-inset-bottom, 8px)); }
 }
+
+@media (max-width:849px) {
+  /* No label above a standalone zero-buffer shortfall: center the figure
+     within its own column without moving the next payday. */
+  .today-room[aria-label="Projected low"] {
+    align-self:stretch;
+    display:grid;
+    place-items:center;
+    text-align:center;
+  }
+}
