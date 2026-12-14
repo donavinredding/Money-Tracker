@@ -55,14 +55,14 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
    }
    // Delay both copies of a single payday, then verify split payments follow the moved date.
    for(const name of ['Delay A','Delay B']){
-     await planner.getByRole('button',{name:'Try a plan',exact:true}).click();
+     await planner.getByRole('button',{name:'+ Scenario',exact:true}).click();
      await planner.locator('[name=name]').fill(name);
      await planner.locator('[name=kind]').selectOption('delay');
      await planner.locator('[name=date]').fill('2027-04-12');
      await planner.locator('[name=count]').fill('3');
      await planner.getByRole('button',{name:'Save sample plan'}).click();
    }
-   await planner.getByRole('button',{name:'Try a plan',exact:true}).click();
+   await planner.getByRole('button',{name:'+ Scenario',exact:true}).click();
    await planner.locator('[name=name]').fill('Split A');
    await planner.locator('[name=kind]').selectOption('split');
    await planner.locator('[name=amount]').fill('90');
@@ -85,7 +85,7 @@ const url=process.env.MONEY_TRACKER_URL||'http://127.0.0.1:8765/';
    await planner.locator('[name=buffer]').fill('125');
    await planner.locator('[name=buffer]').press('Tab');
    await page.waitForFunction(()=>app.state.planningBufferCents===12500);
-   await planner.getByRole('button',{name:'Try a plan',exact:true}).click();
+   await planner.getByRole('button',{name:'+ Scenario',exact:true}).click();
    await planner.locator('[name=name]').fill('Pay the car');
    await planner.locator('[name=kind]').selectOption('debt');
    await planner.locator('[name=amount]').fill('150');

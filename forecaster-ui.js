@@ -37,14 +37,46 @@ const ForecasterUI = (() => {
   const details=(p,label)=>{const d=add(p,'details','mp-details');add(d,'summary','',label);return d;};
   const canDeposit=e=>e.cents>0&&e.kind==='income';
   const isPayday=e=>canDeposit(e)&&!!e.isPaycheck;
-  const kinds=[['purchase','One-time purchase or expense'],['monthly','New monthly expense'],['split','Split a purchase across paychecks'],['delay','Delay an upcoming paycheck'],['debt','Extra debt payment']];
+  const kinds=[['purchase','One-time purchase or expense'],['monthly','Repeating expense'],['income','Income'],['split','Split a purchase across paychecks'],['delay','Delay an upcoming paycheck'],['debt','Extra debt payment']];
+  const units=[['days','Days'],['weeks','Weeks'],['months','Months'],['years','Years']];
+  const classicAdd=[['classic-paycheck','Change an existing paycheck'],['classic-bill','Change an existing bill'],['classic-custom','Monthly estimate only'],['classic-loan','Hypothetical regular loan payment']];
+  const dayGap=(later,earlier)=>(Date.parse(later+'T00:00:00Z')-Date.parse(earlier+'T00:00:00Z'))/86400000;
+  const monthGap=(a,b)=>(Number(a.slice(0,4))-Number(b.slice(0,4)))*12+Number(a.slice(5,7))-Number(b.slice(5,7));
+  function repetition(p){
+    if(p.kind==='debt'&&p.frequency!=='monthly'&&p.frequency!=='repeat'||p.kind==='income'&&p.frequency==='once'||!['monthly','income','debt'].includes(p.kind))return null;
+    const rule=p.repeat||{}, count=Number(rule.every);
+    return {every:Number.isInteger(count)&&count>=1&&count<=3650?count:1,unit:units.some(x=>x[0]===rule.unit)?rule.unit:'months',until:valid(rule.until)?rule.until:null};
+  }
+  function repeatedDates(p,start,end){
+    const r=repetition(p);
+    if(!r)return [p.date];
+    end=r.until&&r.until<end?r.until:end;
+    if(p.date>end||start>end)return [];
+    const dayStep=r.unit==='days'?r.every:r.unit==='weeks'?7*r.every:0;
+    const monthStep=r.unit==='years'?12*r.every:r.every;
+    const first=dayStep?Math.max(0,Math.ceil(dayGap(start,p.date)/dayStep)):Math.max(0,Math.floor(monthGap(start,p.date)/monthStep));
+    const dates=[];
+    for(let n=first;n<first+3661;n++){
+      const d=dayStep?addDays(p.date,n*dayStep):addMonths(p.date,n*monthStep);
+      if(!valid(d)||d>end)break;
+      if(d>=start)dates.push(d);
+    }
+    return dates;
+  }
+  function monthlyEquivalent(p){
+    const r=repetition(p);
+    if(!r)return 0;
+    const occasions={days:365.2425/12,weeks:365.2425/84,months:1,years:1/12}[r.unit]/r.every;
+    return occasions*p.cents/100*(p.kind==='income'?1:-1);
+  }
+  function cadenceText(p){
+    const r=repetition(p);
+    return r?'Every '+r.every+' '+(r.every===1?r.unit.slice(0,-1):r.unit)+(r.until?' · ends '+labelDate(r.until,true):''):'';
+  }
 
   function cleanPlans(state){
     if(!Array.isArray(state.planningScenarios))return [];
     return state.planningScenarios.filter(p=>p&&typeof p.id==='string'&&typeof p.name==='string'&&valid(p.date)&&kinds.some(k=>k[0]===p.kind)&&(p.kind==='delay'||Number.isSafeInteger(p.cents)&&p.cents>0&&p.cents<=10000000000)).slice(0,24);
-  }
-  function monthlyDates(start,end){
-    const a=[];for(let n=0;n<600;n++){const d=addMonths(start,n);if(d>end)break;a.push(d);}return a;
   }
   function debtTerms(loan,app){
     const payment=typeof app.getLoanPI==='function'?app.getLoanPI(loan):Math.max(0,(Number(loan.currentPayment??loan.minPayment)||0)-(Number(loan.escrow)||0));
@@ -185,7 +217,11 @@ const ForecasterUI = (() => {
       let events=core.events,scenarioEvents=[],note='',debts=[];
       const debit=(date,cents,suffix='')=>({date,cents:-cents,label:p.name+suffix,kind:p.kind==='debt'?'debt':'purchase',certainty:'planned',afterIncome:!!p.afterIncome});
       if (p.kind==='purchase') scenarioEvents=[debit(p.date,p.cents)];
-      if (p.kind==='monthly') scenarioEvents=monthlyDates(p.date,endDate).map(d=>debit(d,p.cents));
+      if(p.kind==='monthly')scenarioEvents=repeatedDates(p,startDate,endDate).map(d=>debit(d,p.cents));
+      if(p.kind==='income'){
+        if(!core.includePay)note='Estimated pay is turned off.';
+        else scenarioEvents=repeatedDates(p,startDate,endDate).map(date=>({date,cents:p.cents,label:p.name,kind:'income',certainty:'estimated'}));
+      }
       const payDates=()=>[...new Set(core.events.filter(e=>isPayday(e)&&e.date>=p.date).map(e=>e.date))].sort();
       if (p.kind==='split') {
         const count=Math.max(2,Math.min(16,p.count||2)), dates=payDates().slice(0,count);
@@ -199,8 +235,8 @@ const ForecasterUI = (() => {
       }
       if (p.kind==='debt') {
         const after=p.afterIncome||p.frequency==='payday';
-        const dates=p.frequency==='monthly'?monthlyDates(p.date,endDate):p.frequency==='payday'?payDates():[p.date];
-        if(!dates.length)note='No configured paydays match this window. Try a monthly or one-time extra instead.';
+        const dates=p.frequency==='payday'?payDates():repeatedDates(p,startDate,endDate);
+        if(!dates.length)note=p.frequency==='payday'?'No configured paydays match this window.':'No extra payments occur in this forecast window.';
         const primary=Math.round(p.cents*(p.debtSecond?(p.splitPercent||100):100)/100), secondary=p.cents-primary;
         if(p.debt?.id&&p.debt.id!=='manual'||p.debtSecond?.id&&p.debtSecond.id!=='manual'){
           const tagged=(date,amount,term)=>({...debit(date,amount),afterIncome:!!after,...(term?.id&&term.id!=='manual'?{loanId:String(term.id)}:{})});
@@ -208,7 +244,7 @@ const ForecasterUI = (() => {
         }else scenarioEvents=dates.map(d=>({...debit(d,p.cents),afterIncome:!!after}));
         if(quoteDebt)debts=[{terms:p.debt,extraCents:primary},...(p.debtSecond&&secondary>0?[{terms:p.debtSecond,extraCents:secondary}]:[])].flatMap(({terms,extraCents})=>{
           if(!terms||!extraCents||typeof MoneyDebt==='undefined')return [];
-          const quoteDates=p.frequency==='monthly'?monthlyDates(p.date,addMonths(startDate,599)):dates;
+          const quoteDates=repetition(p)?repeatedDates(p,startDate,addDays(addMonths(startDate,120),-1)):dates.filter(date=>date>=startDate);
           try{
             const quote=MoneyDebt.compare({...terms,asOfDate:startDate,firstPaymentDate:p.firstPaymentDate||undefined,
               extraCents:0,extraEvents:quoteDates.map(date=>({date,cents:extraCents}))});
@@ -248,18 +284,33 @@ const ForecasterUI = (() => {
       if(!editorOpen)return;
       const f=add(parent,'form','mp-editor');f.noValidate=true;
       const d=draft||{id:null,kind:'purchase',date:core.startDate,cents:0};
-      add(f,'h3','',d.id?'Edit plan':'Try a plan');
+      add(f,'h3','',d.id?'Edit scenario':'Add scenario');
       const grid=add(f,'div','mp-form-grid');
       field(grid,'Plan name',textInput('name',d.name,'e.g. Buy after payday'));
-      const kind=field(grid,'What are we trying?',select('kind',kinds,d.kind));
+      const kind=field(grid,'Scenario type',select('kind',d.id||sample?kinds:[...kinds,...classicAdd],d.kind));
       const date=field(grid,'Start date',num('date',d.date,{type:'date'}));date.min=core.startDate;
       const amt=field(grid,'Amount ($)',num('amount',d.cents?d.cents/100:''));
       const after=el('input');after.name='after';after.type='checkbox';after.checked=!!d.afterIncome;
       const afterLabel=add(grid,'label','mp-check');afterLabel.append(after,document.createTextNode(' Only spend after income is available that day'));
       const fields=add(f,'div','mp-form-grid mp-extra');
       const help=add(f,'p','mp-muted');
+      const repeatEditor=(parent)=>{
+        const wrap=add(parent,'div','mp-form-grid mp-repeat-fields'), r=repetition(d);
+        field(wrap,'Repeat every',num('repeatEvery',r?.every||1,{step:'1',min:'1',max:'3650'}));
+        field(wrap,'Unit',select('repeatUnit',units,r?.unit||'months'));
+        const until=field(wrap,'End date (optional)',num('repeatUntil',r?.until||'',{type:'date'}));
+        until.min=date.value||core.startDate;
+        return wrap;
+      };
+      const classicMode=()=>kind.value.startsWith('classic-');
       const renderFields=()=>{
-        const k=kind.value;fields.replaceChildren();amt.closest('label').hidden=k==='delay';afterLabel.hidden=['split','delay'].includes(k);
+        const k=kind.value;fields.replaceChildren();amt.closest('label').hidden=k==='delay'||classicMode();date.closest('label').hidden=classicMode();afterLabel.hidden=['split','delay','income'].includes(k)||classicMode();
+        if(k==='monthly')repeatEditor(fields);
+        if(k==='income'){
+          const inc=field(fields,'Frequency',select('frequency',[['once','One time'],['repeat','Repeat every…']],d.frequency==='once'?'once':'repeat'));
+          const rep=repeatEditor(fields);rep.hidden=inc.value!=='repeat';
+          inc.addEventListener('change',()=>{rep.hidden=inc.value!=='repeat';});
+        }
         if(k==='split'){field(fields,'Number of paychecks',num('count',d.count||2,{step:'1',min:'2',max:'16'}));}
         if(k==='delay'){field(fields,'Days later',num('count',d.count||7,{step:'1',min:'1',max:'60'}));}
         if(k==='debt'){
@@ -275,7 +326,9 @@ const ForecasterUI = (() => {
             const minimum=field(group,'Required principal & interest ($/month)',num(prefix+'Min',existing?.requiredCents!=null?existing.requiredCents/100:''));
             picker.addEventListener('change',()=>{const loan=loans.find(l=>String(l.id)===picker.value);if(!loan)return;const t=debtTerms(loan,app);nm.value=t.label;bal.value=t.balanceCents/100;rate.value=t.apr;minimum.value=t.requiredCents/100;});
           };
-          field(fields,'Extra payment frequency',select('frequency',[['once','One time'],['monthly','Monthly'],['payday','Each forecast payday']],d.frequency||'monthly'));
+          const frequency=field(fields,'Extra payment frequency',select('frequency',[['once','One time'],['repeat','Repeat every…'],['payday','Each forecast payday']],['once','payday'].includes(d.frequency)?d.frequency:'repeat'));
+          const rep=repeatEditor(fields);rep.hidden=frequency.value!=='repeat';
+          frequency.addEventListener('change',()=>{rep.hidden=frequency.value!=='repeat';});
           field(fields,'Next required payment date (optional)',num('firstPaymentDate',d.firstPaymentDate||'',{type:'date'}));
           const d1=add(f,'div','mp-terms');d1.dataset.dynamicDebt='yes';add(d1,'h4','','First debt');termsGrid(d1,'primary',d.debt);f.insertBefore(d1,help);
           const toggle=add(fields,'label','mp-check');const box=el('input');box.type='checkbox';box.name='split';box.checked=!!d.debtSecond;toggle.append(box,document.createTextNode(' Split the extra between two debts'));
@@ -284,20 +337,36 @@ const ForecasterUI = (() => {
           field(d2,'Percent toward first debt',num('percent',d.splitPercent===100?50:d.splitPercent||50,{step:'1',min:'1',max:'99'}));
           box.addEventListener('change',()=>{d2.hidden=!box.checked;});
         }
-        help.textContent=k==='debt'?'Use the contract interest rate and exclude mortgage escrow from the required payment above. Make sure required payments are already on your calendar. This plan adds only extra payments.':
+        const previewButton=f.querySelector('[data-preview-scenario]');
+        if(previewButton)previewButton.hidden=classicMode();
+        const submitButton=f.querySelector('[data-save-scenario]');
+        if(submitButton)submitButton.textContent=classicMode()?'Continue':sample?'Save sample plan':'Save plan';
+        help.textContent=classicMode()?'This type uses your existing monthly scenario editor. It won’t change the real bill or paycheck.':k==='debt'?'Use the contract interest rate and exclude mortgage escrow from the required payment above. Make sure required payments are already on your calendar. This plan adds only extra payments.':
           k==='split'?'The exact total is split across distinct upcoming payday dates. These are planned cash outflows, not a financing offer.':
           k==='delay'?'Choose the date of an estimated payday already visible on the Timeline or Calendar. The plan moves one paycheck on that date.':'Only the plan changes. It does not create or edit a real transaction.';
       };
+      date.addEventListener('change',()=>{const end=fields.querySelector('[name=repeatUntil]');if(end)end.min=date.value||core.startDate;});
       kind.addEventListener('change',()=>{f.querySelectorAll('[data-dynamic-debt]').forEach(x=>x.remove());renderFields();});
       renderFields();
       const status=add(f,'p','mp-error');status.setAttribute('role','status');
-      const actions=add(f,'div','mp-controls');const submit=add(actions,'button','btn btn-primary',sample?'Save sample plan':'Save plan');submit.type='submit';
-      const tryOnly=add(actions,'button','btn','Preview without saving');tryOnly.type='submit';
+      const actions=add(f,'div','mp-controls');const submit=add(actions,'button','btn btn-primary',sample?'Save sample plan':'Save plan');submit.type='submit';submit.dataset.saveScenario='yes';
+      const tryOnly=add(actions,'button','btn','Preview without saving');tryOnly.type='submit';tryOnly.dataset.previewScenario='yes';
       btn(actions,'Cancel',()=>{draft=null;editorOpen=false;paint();focus('[data-try-plan]');});
       f.addEventListener('submit',e=>{
         e.preventDefault();
         const fd=new FormData(f), value=n=>String(fd.get(n)||''), k=value('kind'), amount=cash(value('amount'));
         const start=value('date'), fail=x=>{status.textContent=x;};
+        if(classicMode()){
+          app.openAddScenarioModal();
+          const classicType=document.getElementById('scenarioTypeInput');
+          if(classicType){
+            classicType.value=k.slice(8);
+            const nm=document.getElementById('scenarioNameInput');if(nm)nm.value=value('name').trim();
+            app.onScenarioTypeChange();
+          }
+          draft=null;editorOpen=false;paint();
+          return;
+        }
         if(!valid(start)||start<core.startDate)return fail('Choose a start date today or later.');
         if(k!=='delay'&&!(amount>0))return fail('Enter a positive amount in dollars and cents.');
         const plan={id:d.id||crypto.randomUUID(),name:value('name').trim().slice(0,64)||kinds.find(x=>x[0]===k)[1],kind:k,date:start,cents:amount||0,afterIncome:fd.has('after')};
@@ -305,6 +374,13 @@ const ForecasterUI = (() => {
           const count=Number(value('count')), min=k==='split'?2:1,max=k==='split'?16:60;
           if(!Number.isInteger(count)||count<min||count>max)return fail('Enter a whole number from '+min+' to '+max+'.');
           plan.count=count;
+        }
+        if(k==='income')plan.frequency=value('frequency');
+        if(k==='monthly'||['income','debt'].includes(k)&&value('frequency')==='repeat'){
+          const every=Number(value('repeatEvery')), unit=value('repeatUnit'), until=value('repeatUntil');
+          if(!Number.isInteger(every)||every<1||every>3650||!units.some(u=>u[0]===unit))return fail('Enter a repeat interval from 1 to 3650.');
+          if(until&&(!valid(until)||until<start))return fail('The end date must be on or after the start date.');
+          plan.repeat={every,unit,until:until||null};
         }
         if(k==='debt'){
           const read=p=>{
@@ -369,7 +445,9 @@ const ForecasterUI = (() => {
         text(59,v+4,axisDollars.format(Math.round((lo-padded+(181-v)/147*(hi-lo+padded*2))/100)),'end','mp-axis mp-tick');
       }
       draw('rect',{x:65,y:y(buffer),width:323,height:Math.max(0,181-y(buffer)),class:'mp-buffer-band'});
-      line(65,y(buffer),388,y(buffer),'mp-buffer-line');line(x(focusDate),34,x(focusDate),181,'mp-date-line');
+      line(65,y(buffer),388,y(buffer),'mp-buffer-line');
+      const guide=line(x(focusDate),34,x(focusDate),181,'mp-date-line');
+      const activeDots=[];
       text(30,20,'Checking ($)');text(388,20,'Buffer '+fmt(buffer),'end','mp-axis mp-buffer-label');
       const dateTick=d=>span>180?monthTick.format(new Date(d+'T00:00:00Z')):labelDate(d);
       text(65,204,dateTick(base.startDate));text(388,204,dateTick(base.endDate),'end');
@@ -382,7 +460,12 @@ const ForecasterUI = (() => {
         const dot=(date,n,r,tag)=>draw('circle',{cx:x(date),cy:y(n),r,class:tag+' '+cls});
         dot(sim.lowDate,sim.lowCents,4,'mp-low-dot');
         const picked=sim.days.find(d=>d.date===focusDate);
-        if(picked)dot(focusDate,picked.lowCents,5,'mp-day-dot');
+        if(picked){
+          const closing=dot(focusDate,picked.closingCents,5,'mp-day-dot');
+          const low=dot(focusDate,picked.lowCents,3.5,'mp-low-dot mp-inspected-low');
+          const whisker=line(x(focusDate),y(picked.lowCents),x(focusDate),y(picked.closingCents),'mp-inspected-whisker '+cls);
+          activeDots.push({sim,closing,low,whisker});
+        }
       }
       for(const [list,sim,cls] of [[marks.base,base,'mp-series-base'],[marks.plan,alt,'mp-series-plan']]){
         if(!sim)continue;
@@ -396,15 +479,70 @@ const ForecasterUI = (() => {
           dot.append(tooltip);
         }
       }
-      // Clicking on the graph is optional; the date picker and calendar work without it.
-      svg.addEventListener('click',e=>{
-        const m=svg.getScreenCTM();if(!m)return;
-        const pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;
-        const p=pt.matrixTransform(m.inverse());
-        if(p.x<60||p.x>393||p.y<25||p.y>187)return;
-        touchDate(addDays(base.startDate,Math.max(0,Math.min(span,Math.round((p.x-65)/323*span)))));paint();
-      });
       wrap.append(svg);
+      const explore=add(parent,'section','mp-explore');explore.setAttribute('aria-label','Explore timeline');
+      const readout=add(explore,'div','mp-timeline-readout');
+      const shown=alt||base;
+      const focusName=add(readout,'strong','',labelDate(focusDate,true));
+      const closingText=add(readout,'p','mp-muted','');
+      const lowText=add(readout,'p','mp-muted','');
+      const actions=add(explore,'div','mp-timeline-steps');
+      const indexOf=d=>Math.max(0,Math.min(span,dayGap(d,base.startDate)));
+      const selectedIndex=indexOf(focusDate);
+      const slider=el('input');slider.type='range';slider.min='0';slider.max=String(span);slider.step='1';slider.value=String(selectedIndex);slider.id='mp-timeline-position';
+      slider.setAttribute('aria-label','Inspect forecast date');
+      const commit=(index,selector)=>{touchDate(addDays(base.startDate,index));paint();if(selector)focus(selector);};
+      const prev=btn(actions,'‹ Day',()=>commit(selectedIndex-1,'[data-scrub-prev]'),'btn btn-sm');prev.dataset.scrubPrev='yes';prev.disabled=selectedIndex===0;
+      actions.append(slider);
+      const next=btn(actions,'Day ›',()=>commit(selectedIndex+1,'[data-scrub-next]'),'btn btn-sm');next.dataset.scrubNext='yes';next.disabled=selectedIndex===span;
+      const jumps=add(explore,'div','mp-controls');
+      const activity=shown.days.findIndex((day,i)=>i>selectedIndex&&day.events.length);
+      const jump=btn(jumps,'Next activity',()=>commit(activity,'#mp-timeline-position'),'btn btn-sm');jump.disabled=activity===-1;
+      const lowest=btn(jumps,'Jump to lowest',()=>commit(indexOf(shown.lowDate),'#mp-timeline-position'),'btn btn-sm');lowest.disabled=selectedIndex===indexOf(shown.lowDate);
+      const jumpDate=field(jumps,'Jump to date',num('jumpDate',focusDate,{type:'date'}));jumpDate.min=base.startDate;jumpDate.max=base.endDate;
+      jumpDate.addEventListener('change',()=>{if(valid(jumpDate.value)&&jumpDate.validity.valid)commit(indexOf(jumpDate.value),'[name=jumpDate]');else jumpDate.value=focusDate;});
+      function inspect(index){
+        const date=addDays(base.startDate,index), X=x(date);
+        const actual=base.days[index], choice=alt?.days[index]||actual;
+        slider.value=String(index);
+        slider.setAttribute('aria-valuetext',labelDate(date,true)+', closing '+fmt(choice.closingCents)+', lowest '+fmt(choice.lowCents));
+        focusName.textContent=labelDate(date,true);
+        const baseLabel=debtOn()?'Current':'Without debt';
+        closingText.textContent='Close: '+baseLabel+' '+fmt(actual.closingCents)+(alt?' · With scenarios '+fmt(choice.closingCents):'');
+        lowText.textContent='Low: '+fmt(choice.lowCents)+(choice.lowCents!==choice.closingCents?' · earlier that day':'')+' · '+choice.events.length+' '+(choice.events.length===1?'movement':'movements');
+        lowText.classList.toggle('mp-warn',choice.lowCents<buffer);
+        guide.setAttribute('x1',X);guide.setAttribute('x2',X);
+        for(const point of activeDots){
+          const d=point.sim.days[index];
+          point.closing.setAttribute('cx',X);point.closing.setAttribute('cy',y(d.closingCents));
+          point.low.setAttribute('cx',X);point.low.setAttribute('cy',y(d.lowCents));point.low.style.display=d.lowCents===d.closingCents?'none':'';
+          const D=point.whisker;D.setAttribute('x1',X);D.setAttribute('x2',X);D.setAttribute('y1',y(d.lowCents));D.setAttribute('y2',y(d.closingCents));
+        }
+      }
+      slider.addEventListener('input',()=>inspect(Number(slider.value)));
+      slider.addEventListener('change',()=>commit(Number(slider.value),'#mp-timeline-position'));
+      let drag=null;
+      function position(e){
+        const transform=svg.getScreenCTM();if(!transform)return null;
+        const pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;return pt.matrixTransform(transform.inverse());
+      }
+      const pointerIndex=p=>Math.max(0,Math.min(span,Math.round((p.x-65)/323*span)));
+      svg.addEventListener('pointerdown',e=>{
+        if(!e.isPrimary||e.button!==0)return;
+        const p=position(e);if(!p||p.x<60||p.x>393||p.y<25||p.y>187)return;
+        drag={id:e.pointerId,index:pointerIndex(p)};
+        svg.setPointerCapture?.(e.pointerId);inspect(drag.index);
+      });
+      svg.addEventListener('pointermove',e=>{
+        if(!drag||e.pointerId!==drag.id)return;
+        const p=position(e);if(!p)return;drag.index=pointerIndex(p);inspect(drag.index);
+      });
+      svg.addEventListener('pointerup',e=>{
+        if(!drag||e.pointerId!==drag.id)return;
+        const index=drag.index;drag=null;commit(index,null);
+      });
+      svg.addEventListener('pointercancel',()=>{drag=null;inspect(selectedIndex);});
+      inspect(selectedIndex);
       const key=add(parent,'div','mp-key');
       add(key,'span','mp-key-base',debtOn()?'Current forecast':'Forecast without debt');
       if(alt)add(key,'span','mp-key-plan','With selected scenarios');
@@ -451,9 +589,15 @@ const ForecasterUI = (() => {
       add(section,'p',day.lowCents<base.bufferCents?'mp-warn':'mp-gain',
         (withPlans?'With selected scenarios: ':debtOn()?'Current forecast: ':'Forecast without debt: ')+fmt(day.lowCents)+' lowest'+(day.lowCents<base.bufferCents?' · '+fmt(base.bufferCents-day.lowCents)+' below buffer':''));
       if(withPlans)add(section,'p','mp-muted',(debtOn()?'Current forecast low: ':'Without debt low: ')+fmt(current.lowCents));
+      add(section,'p','mp-muted','Opening '+fmt(day.openingCents)+' · Closing '+fmt(day.closingCents));
+      if(withPlans)add(section,'p','mp-muted','Change in closing balance: '+fmt(day.closingCents-current.closingCents));
       if(day.events.length){
         const list=add(section,'ul','mp-day-events');
-        for(const e of day.events)add(list,'li','mp-calendar-row'+(e.payoff?' mp-payoff-event':''),e.label+' · '+fmt(e.cents)+(e.certainty==='estimated'?' · estimated':''));
+        for(const e of day.events){
+          const row=add(list,'li','mp-calendar-row'+(e.payoff?' mp-payoff-event':''));
+          add(row,'span','',e.label+' · '+fmt(e.cents)+(e.certainty==='estimated'?' · estimated':''));
+          add(row,'small','mp-after-balance','Balance after: '+fmt(e.balanceCents));
+        }
       }else add(section,'p','mp-muted','No expected activity on this date.');
     }
 
@@ -488,7 +632,7 @@ const ForecasterUI = (() => {
     function singleCard(p,result,core){
       const {sim,note,debts}=result;
       const card=el('article','mp-card '+(sim.lowCents<core.bufferCents?'mp-risk':''));
-      const title=add(card,'h3','',p.name);if(p.id===highlight){title.dataset.focusedPlan='yes';title.tabIndex=-1;}
+      const title=add(card,'h3','',p.name);if(cadenceText(p))add(card,'p','mp-muted',cadenceText(p));if(p.id===highlight){title.dataset.focusedPlan='yes';title.tabIndex=-1;}
       add(card,'p','mp-badge',sim.lowCents<0?'Projected below $0':sim.lowCents<core.bufferCents?'Below buffer':'At or above buffer');
       figure(card,'Lowest balance · '+labelDate(sim.lowDate,range==='year'||range==='three'),fmt(sim.lowCents));
       add(card,'p','mp-muted','Ends at '+fmt(sim.endCents)+(sim.lowCents<core.bufferCents?' · '+fmt(core.bufferCents-sim.lowCents)+' under buffer':''));
@@ -519,7 +663,7 @@ const ForecasterUI = (() => {
             }
           }
         }
-        add(card,'p','mp-muted',p.frequency==='payday'?'Payoff estimate includes only extra paydays visible in this forecast window.':'Fixed-rate estimate. Cash forecast reserves the full extra amount on each planned date.');
+        add(card,'p','mp-muted',p.frequency==='payday'?'Payoff estimate includes only extra paydays visible in this forecast window.':'Fixed-rate estimate. Unlinked payoff quotes model dated extras for up to ten years.');
       }
       const buttons=add(card,'div','mp-controls');
       btn(buttons,'Show on graph',()=>{enabled().add(p.id);highlight=p.id;paint();root.querySelector('.mp-outlook')?.scrollIntoView({block:'nearest'});});
@@ -622,7 +766,7 @@ const ForecasterUI = (() => {
       const longClassic=modelCore===cfg?classicModel:classicImpact(modelCore,allowedClassic,app);
       const outcome=chosen.length||classicModel.affects.size?combined(modelCore,chosen,longClassic,cfg):null;
       const enabledCount=chosen.length+classicModel.affects.size;
-      root.monthlyPlanDelta=sample?0:selected.reduce((sum,p)=>sum-(p.kind==='monthly'||p.kind==='debt'&&p.frequency==='monthly'?p.cents/100:0),0);
+      root.monthlyPlanDelta=sample?0:selected.reduce((sum,p)=>sum+monthlyEquivalent(p),0);
       const alt=outcome?.sim;
       const shown=alt||baseline;
       const active=chosen.find(p=>p.id===highlight)||chosen[0]||null;
@@ -652,8 +796,7 @@ const ForecasterUI = (() => {
       add(outlook,'p',risk?'mp-warn':'mp-gain','Lowest projected: '+fmt(shown.lowCents)+' on '+labelDate(shown.lowDate,range==='year'||range==='three')+(risk?' · '+fmt(cfg.bufferCents-shown.lowCents)+' below buffer':''));
       add(outlook,'p','mp-muted',alt?(debtOn()?'Current forecast low: ':'Without debt low: ')+fmt(baseline.lowCents)+' · '+enabledCount+(enabledCount===1?' scenario':' scenarios')+' on the graph':'Turn on a dated scenario to add a second line.');
       const toolbar=el('div','mp-controls mp-main-controls');
-      const tryPlan=btn(toolbar,'Try a plan',()=>{if(preview){app.showToast('Save or discard the scenario preview first.');return;}draft=null;editorOpen=true;paint();focus('[name=name]');},'btn btn-primary');tryPlan.dataset.tryPlan='yes';
-      if(!sample)btn(toolbar,'Add monthly scenario',()=>app.openAddScenarioModal());
+      const tryPlan=btn(bar,'+ Scenario',()=>{if(preview){app.showToast('Save or discard the scenario preview first.');return;}draft=null;editorOpen=true;paint();focus('[name=name]');},'btn btn-primary');tryPlan.dataset.tryPlan='yes';
       if(plans.length||classic.length){
         const toggles=add(toolbar,'fieldset','mp-toggles');add(toggles,'legend','','Include in second line');
         const cells=add(toggles,'div','mp-toggle-scroll');
@@ -695,7 +838,7 @@ const ForecasterUI = (() => {
       const pair=add(section,'div','mp-graph-pair');
       const visual=add(pair,'div','mp-visual');
       chart(visual,baseline,alt,cfg.bufferCents,{base:baseModel.milestones,plan:outcome?.model.milestones||[]});
-      visual.append(toolbar);if(pane)visual.append(pane);
+      if(toolbar.childElementCount)visual.append(toolbar);if(pane)visual.append(pane);
       movePlan(visual,cfg,active,chosen,shown);
       const side=add(pair,'div','mp-calendar-side');
       calendar(side,cfg,shown);daySummary(side,baseline,alt);
