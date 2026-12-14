@@ -150,7 +150,9 @@
 }
 @media (max-width:849px) {
   #tabStrip > button[aria-current="page"] { color:var(--accent-primary); }
-  .today-room > strong { font-size:clamp(1.8rem,9.35vw,3.4rem); }
+  .today-room > strong { font-size:clamp(2.05rem,11.7vw,4rem); font-variant-numeric:tabular-nums; }
+  .today-room > strong[data-amount-width="wide"] { font-size:clamp(1.65rem,8.7vw,3.4rem); }
+  .today-room > strong[data-amount-width="long"] { font-size:clamp(1.35rem,6.8vw,2.8rem); }
   .today-next svg { color:var(--accent-primary); }
 }
 

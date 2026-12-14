@@ -2316,15 +2316,17 @@ class MoneyTrackerApp {
     const smallDate = iso => new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric'}).format(new Date(iso+'T12:00:00'));
     const compact = matchMedia('(max-width: 849px)').matches;
     const nextPaycheck = plan.paycheck ? this.state.transactions.find(t=>t.id===plan.paycheck.id) : null;
+    const unbufferedShortfall = plan.bufferCents === 0 && plan.roomCents < 0;
     const mobileTitle = !plan.hasStartingBalance ? 'Starting balance needed' : plan.roomCents<0 ? 'Short of your buffer' : tillPay ? 'Safe to spend until payday' : 'Safe to spend · next 7 days';
-    const mobileAmount = money(Math.abs(plan.roomCents));
+    const shownAmount = money(unbufferedShortfall ? plan.roomCents : Math.abs(plan.roomCents));
+    const amountWidth = shownAmount.length >= 11 ? 'long' : shownAmount.length >= 8 ? 'wide' : 'normal';
     const mobileCharges = plan.debits.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.label.localeCompare(b.label));
     el.innerHTML = `
       <section class="card payday-plan" aria-labelledby="paydayTitle">
         <div class="today-payday-pair remake-mobile-slot">
-          <div class="today-room" role="status">
-            <h2>${mobileTitle}</h2>
-            ${plan.hasStartingBalance ? `<strong class="payday-${tone}">${mobileAmount}</strong>` : '<p>Import Checking or set a starting balance.</p>'}
+          <div class="today-room" role="status"${unbufferedShortfall ? ' aria-label="Projected low"' : ''}>
+            ${unbufferedShortfall ? '' : `<h2>${mobileTitle}</h2>`}
+            ${plan.hasStartingBalance ? `<strong class="payday-${tone}" data-amount-width="${amountWidth}">${shownAmount}</strong>` : '<p>Import Checking or set a starting balance.</p>'}
           </div>
           <div class="today-next">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg>
@@ -2343,8 +2345,8 @@ class MoneyTrackerApp {
         </header>
         <p class="payday-plan-label">${heading}</p>
         <div class="payday-plan-result" role="status">
-          ${plan.hasStartingBalance ? `<strong class="mono payday-${tone}">${money(Math.abs(plan.roomCents))}</strong>
-            <span>${plan.roomCents < 0 ? 'short of your buffer' : 'room to spend after your buffer'}</span>`
+          ${plan.hasStartingBalance ? `<strong class="mono payday-${tone}">${shownAmount}</strong>
+            ${unbufferedShortfall ? '' : `<span>${plan.roomCents < 0 ? 'short of your buffer' : plan.bufferCents === 0 ? 'safe to spend' : 'room to spend after your buffer'}</span>`}`
             : '<strong>Starting balance needed</strong><span>Import your Checking CSV or set a starting balance in Checking.</span>'}
         </div>
         <p class="today-desktop-paycheck">${plan.paycheck
